@@ -9,6 +9,9 @@
 -- A new path out of this module must scrub too.
 module Network.HTTP.Env.HttpClient.Retry
   ( httpLbsWithRetry,
+    Repeatable (..),
+    isIdempotentMethod,
+    responseAsHttpException,
     catchAsHttpException,
     catchConnectionException,
     shouldRetryStatusCode,
@@ -36,6 +39,18 @@ import Network.HTTP.Types as HTTP
 import Network.URI (URI)
 import UnliftIO
 
+-- | Whether a call may be sent again after a fault.
+data Repeatable
+  = -- | Only when its method is idempotent.
+    RepeatableIfIdempotent
+  | -- | Whatever its method, such as when it carries an idempotency key.
+    RepeatableAlways
+
+-- | The methods RFC 9110 calls idempotent.
+isIdempotentMethod :: Method -> Bool
+isIdempotentMethod m =
+  m `elem` [methodGet, methodHead, methodOptions, methodTrace, methodPut, methodDelete]
+
 -- | Perform an HTTP request, running each attempt through the breaker.
 httpLbsWithRetry ::
   (MonadLogger m, MonadUnliftIO m) =>
@@ -43,12 +58,16 @@ httpLbsWithRetry ::
   Maybe CircuitBreakerEnv ->
   Maybe FailureBudgetEnv ->
   RetryPolicyM m ->
+  Repeatable ->
   HTTP.Request ->
   HTTP.Manager ->
   m (Either (CircuitBreakerError HttpException) (HTTP.Response LB.ByteString))
-httpLbsWithRetry logPolicy mBreaker mBudget policy request man =
-  retryingWithCircuitBreaker mBreaker mBudget policy (describeHttpFault logPolicy) $ \retryStatus ->
-    catchAsHttpException logPolicy request (tryHttpOnce logPolicy retryStatus request man)
+httpLbsWithRetry logPolicy mBreaker mBudget policy repeatable request man =
+  let mayRepeat = case repeatable of
+        RepeatableAlways -> True
+        RepeatableIfIdempotent -> isIdempotentMethod (method request)
+   in retryingWithCircuitBreaker mBreaker mBudget policy (describeHttpFault logPolicy) (const mayRepeat) $ \_ ->
+        catchAsHttpException logPolicy request (tryHttpOnce logPolicy request man)
 
 -- | Fold what an HTTP request can throw into a scrubbed 'HttpException'.
 -- An 'Control.Exception.ErrorCall' propagates: it is a bug, not evidence that the server is down.
@@ -69,6 +88,15 @@ catchAsHttpException logPolicy request action =
                   Handler $ \e -> pure (Left (e :: HttpException))
                 ]
 
+-- | The scrubbed exception 'Network.HTTP.Client.parseUrlThrow' would have
+-- thrown for this response.
+-- [ref:NoUnscrubbedHttpException]
+responseAsHttpException :: LogPolicy -> Request -> Response LB.ByteString -> HttpException
+responseAsHttpException logPolicy request response =
+  scrubHttpException logPolicy $
+    HttpExceptionRequest request $
+      StatusCodeException (void response) (LB.toStrict (LB.take 1024 (responseBody response)))
+
 -- | Catch a scrubbed 'HttpException' or an 'IOException', and nothing else.
 -- [ref:NoUnscrubbedHttpException]
 catchConnectionException :: (MonadUnliftIO m) => LogPolicy -> m a -> m (Either SomeException a)
@@ -81,22 +109,12 @@ catchConnectionException logPolicy action =
 tryHttpOnce ::
   (MonadLogger m, MonadIO m) =>
   LogPolicy ->
-  RetryStatus ->
   HTTP.Request ->
   HTTP.Manager ->
   m (HTTP.Response LB.ByteString)
-tryHttpOnce logPolicy retryStatus request man = do
+tryHttpOnce logPolicy request man = do
   -- Never the raw 'getUri': OAuth2 token endpoints take secrets in the query.
   let loggedUri = scrubUriForLogging logPolicy (getUri request)
-  when (rsIterNumber retryStatus > 0) $
-    logWarn $
-      Text.pack $
-        unwords
-          [ "Retrying request",
-            show @URI loggedUri,
-            "iteration",
-            show @Int (rsIterNumber retryStatus)
-          ]
   logInfo $ Text.pack $ unwords [concat [show @ByteString (method request), "-ing"], show @URI loggedUri]
   response <- liftIO $ httpLbs request man
   let c = HTTP.statusCode (responseStatus response)

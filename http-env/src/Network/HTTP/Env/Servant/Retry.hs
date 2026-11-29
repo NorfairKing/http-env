@@ -12,6 +12,8 @@ module Network.HTTP.Env.Servant.Retry
     runClientMWithRetries',
     shouldRetryClientError,
     describeClientFault,
+    clientErrorMethod,
+    clientMayRepeat,
 
     -- * Exported for testing
     scrubClientError,
@@ -28,11 +30,13 @@ import Data.Foldable (toList)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import qualified Data.Text as Text
+import Network.HTTP.Client (HttpException (..), method)
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.CircuitBreaker.Retry (retryingWithCircuitBreaker)
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv)
 import Network.HTTP.Env.HttpClient.Retry
 import Network.HTTP.Env.LogPolicy (LogPolicy, scrubHeadersForLogging, scrubHttpException)
+import Network.HTTP.Types (Method)
 import Network.HTTP.Types.Header (Header)
 import qualified Servant.Client as Oneshot
 import qualified Servant.Client.Core as Core
@@ -41,18 +45,18 @@ import Text.Show.Pretty
 
 -- | Run a servant request, running each attempt through the breaker.
 -- The final error is logged at the level the given function assigns it.
-runClientMWithRetries :: (MonadIO m, MonadLogger m) => LogPolicy -> Maybe CircuitBreakerEnv -> Maybe FailureBudgetEnv -> (Oneshot.ClientError -> LogLevel) -> RetryPolicyM m -> Oneshot.ClientM a -> Oneshot.ClientEnv -> m (Either (CircuitBreakerError Oneshot.ClientError) a)
+runClientMWithRetries :: (MonadIO m, MonadLogger m) => LogPolicy -> Maybe CircuitBreakerEnv -> Maybe FailureBudgetEnv -> (Oneshot.ClientError -> LogLevel) -> RetryPolicyM m -> Repeatable -> Oneshot.ClientM a -> Oneshot.ClientEnv -> m (Either (CircuitBreakerError Oneshot.ClientError) a)
 runClientMWithRetries logPolicy mBreaker mBudget errorLogLevel = runClientMWithRetries' logPolicy mBreaker mBudget errorLogLevel Oneshot.runClientM
 
 -- | Streaming counterpart of 'runClientMWithRetries'.
-runStreamingClientMWithRetries :: (MonadIO m, MonadLogger m, NFData a) => LogPolicy -> Maybe CircuitBreakerEnv -> Maybe FailureBudgetEnv -> (Oneshot.ClientError -> LogLevel) -> RetryPolicyM m -> Streaming.ClientM a -> Streaming.ClientEnv -> m (Either (CircuitBreakerError Oneshot.ClientError) a)
+runStreamingClientMWithRetries :: (MonadIO m, MonadLogger m, NFData a) => LogPolicy -> Maybe CircuitBreakerEnv -> Maybe FailureBudgetEnv -> (Oneshot.ClientError -> LogLevel) -> RetryPolicyM m -> Repeatable -> Streaming.ClientM a -> Streaming.ClientEnv -> m (Either (CircuitBreakerError Oneshot.ClientError) a)
 runStreamingClientMWithRetries logPolicy mBreaker mBudget errorLogLevel = runClientMWithRetries' logPolicy mBreaker mBudget errorLogLevel Streaming.runClientM
 
 -- | 'runClientMWithRetries' over any runner.
-runClientMWithRetries' :: (MonadIO m, MonadLogger m) => LogPolicy -> Maybe CircuitBreakerEnv -> Maybe FailureBudgetEnv -> (Oneshot.ClientError -> LogLevel) -> (cm a -> env -> IO (Either Oneshot.ClientError a)) -> RetryPolicyM m -> cm a -> env -> m (Either (CircuitBreakerError Oneshot.ClientError) a)
-runClientMWithRetries' logPolicy mBreaker mBudget errorLogLevel runner policy func clientEnv = do
+runClientMWithRetries' :: (MonadIO m, MonadLogger m) => LogPolicy -> Maybe CircuitBreakerEnv -> Maybe FailureBudgetEnv -> (Oneshot.ClientError -> LogLevel) -> (cm a -> env -> IO (Either Oneshot.ClientError a)) -> RetryPolicyM m -> Repeatable -> cm a -> env -> m (Either (CircuitBreakerError Oneshot.ClientError) a)
+runClientMWithRetries' logPolicy mBreaker mBudget errorLogLevel runner policy repeatable func clientEnv = do
   result <-
-    retryingWithCircuitBreaker mBreaker mBudget policy (describeClientFault logPolicy) $ \rs -> do
+    retryingWithCircuitBreaker mBreaker mBudget policy (describeClientFault logPolicy) (clientMayRepeat repeatable) $ \rs -> do
       let num = succ $ rsIterNumber rs
       when (num > 1) $ logDebug $ Text.pack $ unwords ["Attempt", show @Int num]
       -- The runner can throw a connection failure rather than return one,
@@ -109,6 +113,27 @@ describeClientFault logPolicy = \case
     | shouldRetryClientError err -> Just (ppShow @Oneshot.ClientError (scrubClientError logPolicy err))
     | otherwise -> Nothing
   Right _ -> Nothing
+
+-- | Whether a call may be sent again after this result.
+-- A method the error does not say is taken as not idempotent.
+clientMayRepeat :: Repeatable -> Either Oneshot.ClientError a -> Bool
+clientMayRepeat repeatable res = case repeatable of
+  RepeatableAlways -> True
+  RepeatableIfIdempotent -> case res of
+    Left err -> any isIdempotentMethod (clientErrorMethod err)
+    Right _ -> False
+
+-- | The method of the request that failed, when the error says.
+clientErrorMethod :: Oneshot.ClientError -> Maybe Method
+clientErrorMethod = \case
+  Oneshot.FailureResponse request _ -> Just (Core.requestMethod request)
+  Oneshot.ConnectionError e -> case fromException e of
+    Just (HttpExceptionRequest request _) -> Just (method request)
+    Just (InvalidUrlException _ _) -> Nothing
+    Nothing -> Nothing
+  Oneshot.DecodeFailure _ _ -> Nothing
+  Oneshot.UnsupportedContentType _ _ -> Nothing
+  Oneshot.InvalidContentTypeHeader _ -> Nothing
 
 -- | A connection failure or a 5xx.
 shouldRetryClientError :: Oneshot.ClientError -> Bool

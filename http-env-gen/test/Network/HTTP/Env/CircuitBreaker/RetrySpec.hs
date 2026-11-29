@@ -45,6 +45,33 @@ spec = do
       takingTraffic (CircuitStateHalfOpen 1) `shouldBe` False
 
   describe "retryingWithCircuitBreaker" $ do
+    it "does not try again a fault that may not be sent again" $ do
+      attempts <- newIORef (0 :: Int)
+      breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings)
+      r <-
+        runNoLoggingT $
+          retryingWithCircuitBreaker
+            (Just breaker)
+            Nothing
+            (limitRetries 10)
+            describeFault
+            (const False)
+            (countingFailure attempts)
+      r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
+      readIORef attempts `shouldReturn` 1
+    it "does not try again a fault that may not be sent again, without a breaker" $ do
+      attempts <- newIORef (0 :: Int)
+      r <-
+        runNoLoggingT $
+          retryingWithCircuitBreaker
+            Nothing
+            Nothing
+            (limitRetries 10)
+            describeFault
+            (const False)
+            (countingFailure attempts)
+      r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
+      readIORef attempts `shouldReturn` 1
     it "counts each attempt, so a retry budget larger than the threshold cannot outrun it" $ do
       attempts <- newIORef (0 :: Int)
       breaker <-
@@ -64,6 +91,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
+            (const True)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 3
@@ -75,6 +103,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
+            (const True)
             (countingFailure attempts)
       rejected `shouldBe` Left CircuitBreakerErrorOpen
       readIORef attempts `shouldReturn` 3
@@ -98,6 +127,7 @@ spec = do
             Nothing
             (limitRetries 0)
             describeFault
+            (const True)
             (countingFailure attempts)
       readIORef attempts `shouldReturn` 1
 
@@ -111,6 +141,7 @@ spec = do
               Nothing
               (constantDelay 1_000_000 <> limitRetries 30)
               describeFault
+              (const True)
               (countingFailure attempts)
       rejected `shouldBe` Just (Left CircuitBreakerErrorOpen)
       readIORef attempts `shouldReturn` 1
@@ -124,6 +155,7 @@ spec = do
             Nothing
             (limitRetries 3)
             describeFault
+            (const True)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 4
@@ -143,6 +175,7 @@ spec = do
             (Just budget)
             (limitRetries 2)
             describeFault
+            (const True)
             (countingFailure attempts)
       peekFailureBudget budget
         `shouldReturn` FailureBudgetReport
@@ -159,6 +192,7 @@ spec = do
             (Just budget)
             (limitRetries 2)
             describeFault
+            (const True)
             (\_ -> pure (Right () :: Either () ()))
       peekFailureBudget budget
         `shouldReturn` FailureBudgetReport
@@ -179,6 +213,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
+            (const True)
             succeeding
       r `shouldBe` Right ()
       readIORef attempts `shouldReturn` 1
@@ -202,6 +237,7 @@ spec = do
             Nothing
             (limitRetries 10)
             (const Nothing)
+            (const True)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 1
@@ -225,7 +261,7 @@ spec = do
             pure (if soFar < 2 then Left () else Right ())
       (r, logs) <-
         runWriterLoggingT
-          (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault failTwiceThenSucceed)
+          (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault (const True) failTwiceThenSucceed)
       r `shouldBe` Right ()
       [(level, fromLogStr msg) | (_, _, level, msg) <- logs]
         `shouldBe` [ (LevelWarn, "Request attempt 1 to \"test\" failed: failed"),
@@ -255,6 +291,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
+            (const True)
             failTwiceThenSucceed
       r `shouldBe` Right ()
       readIORef attempts `shouldReturn` 3
@@ -279,6 +316,7 @@ spec = do
             Nothing
             (limitRetries 0)
             describeFault
+            (const True)
             (countingFailure attempts)
       readIORef attempts `shouldReturn` 1
 
@@ -290,6 +328,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
+            (const True)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 2
@@ -311,14 +350,14 @@ spec = do
             modifyIORef' attempts (+ 1)
             throwIO (userError "boom")
       thrown <-
-        try (runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault throwing))
+        try (runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault (const True) throwing))
       case thrown of
         Left (_ :: IOException) -> pure ()
         Right r -> expectationFailure (unwords ["expected the exception to be rethrown, got", show r])
       readIORef attempts `shouldReturn` 1
 
       next <-
-        runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 0) describeFault (countingFailure attempts))
+        runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 0) describeFault (const True) (countingFailure attempts))
       next `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 2
 

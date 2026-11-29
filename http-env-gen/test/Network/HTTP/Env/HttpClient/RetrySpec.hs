@@ -179,6 +179,14 @@ spec = do
         Left (ErrorCall message) -> message `shouldBe` "a bug"
         Right _ -> expectationFailure "expected the error call to propagate"
 
+  describe "isIdempotentMethod" $ do
+    it "calls the methods RFC 9110 calls idempotent idempotent" $
+      map isIdempotentMethod ["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"]
+        `shouldBe` replicate 6 True
+    it "calls the others not idempotent" $
+      map isIdempotentMethod ["POST", "PATCH", "CONNECT"]
+        `shouldBe` replicate 3 False
+
   describe "httpLbsWithRetry" $ do
     let serving status = pure $ \_ respond -> respond (responseLBS status [] "body")
     let warningsWhile status policy = do
@@ -190,7 +198,7 @@ spec = do
                   case level of
                     LevelWarn -> modifyIORef' warningsRef (Seq.|> TE.decodeUtf8Lenient (fromLogStr message))
                     _ -> pure ()
-            _ <- runLoggingT (httpLbsWithRetry apiKeyPolicy Nothing Nothing policy request man) capture
+            _ <- runLoggingT (httpLbsWithRetry apiKeyPolicy Nothing Nothing policy RepeatableIfIdempotent request man) capture
             warnings <- toList <$> readIORef warningsRef
             pure (serverPort, warnings)
 
@@ -214,7 +222,7 @@ spec = do
       map (Text.isPrefixOf "Request attempt 1 failed: Response {responseStatus = Status {statusCode = 503") warnings
         `shouldBe` [True]
 
-    it "says which attempt a retry is" $ do
-      (servedPort, warnings) <- warningsWhile status503 (limitRetries 1)
-      filter (Text.isPrefixOf "Retrying request") warnings
-        `shouldBe` [Text.pack (unwords ["Retrying request", concat ["http://127.0.0.1:", show servedPort, "/path?client_secret=~REDACTED~"], "iteration", "1"])]
+    it "warns about each attempt once, saying which it was" $ do
+      (_, warnings) <- warningsWhile status503 (limitRetries 1)
+      map (Text.takeWhile (/= ':')) warnings
+        `shouldBe` ["Request attempt 1 failed", "Request attempt 2 failed"]

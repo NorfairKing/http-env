@@ -17,6 +17,7 @@ license-file: LICENSE
 extra-source-files:
 - LICENSE
 - CHANGELOG.md
+- CHANGELOG.md
 
 ghc-options:
 - -Wall

@@ -19,8 +19,9 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 import qualified Network.HTTP.Client as HTTP
 import Network.HTTP.Env.CircuitBreaker
+import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy
-import Network.HTTP.Env.Servant.Retry (describeClientFault, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
+import Network.HTTP.Env.Servant.Retry (clientErrorMethod, clientMayRepeat, describeClientFault, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
 import Network.HTTP.Types
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
@@ -167,7 +168,7 @@ spec = do
       withServer status401 $ \_ clientEnv -> do
         (_, logs) <-
           runWriterLoggingT $
-            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 3) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 3) RepeatableIfIdempotent numberClient clientEnv
         [() | (_, _, _, msg) <- logs, Text.isInfixOf "wnxczrmtabdywlrw" (TE.decodeUtf8Lenient (fromLogStr msg))]
           `shouldBe` []
         logs `shouldNotBe` []
@@ -176,7 +177,7 @@ spec = do
       withServer status404 $ \_ clientEnv -> do
         result <-
           runNoLoggingT $
-            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 0) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 0) RepeatableIfIdempotent numberClient clientEnv
         case result of
           Left (CircuitBreakerErrorUnderlying (FailureResponse request _)) ->
             lookup "X-Api-Key" (toList (requestHeaders request)) `shouldBe` Just "<REDACTED>"
@@ -186,7 +187,7 @@ spec = do
       withServer status404 $ \_ clientEnv -> do
         (result, logs) <-
           runWriterLoggingT $
-            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 3) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 3) RepeatableIfIdempotent numberClient clientEnv
         statusOf result `shouldBe` Just status404
         [() | (_, _, LevelError, _) <- logs] `shouldBe` [()]
 
@@ -197,7 +198,7 @@ spec = do
               _ -> LevelError
         (result, logs) <-
           runWriterLoggingT $
-            runClientMWithRetries apiKeyPolicy Nothing Nothing errLevel (limitRetries 3) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy Nothing Nothing errLevel (limitRetries 3) RepeatableIfIdempotent numberClient clientEnv
         statusOf result `shouldBe` Just status404
         [() | (_, _, LevelError, _) <- logs] `shouldBe` []
         [() | (_, _, LevelWarn, _) <- logs] `shouldNotBe` []
@@ -206,7 +207,7 @@ spec = do
       withServer status404 $ \_ clientEnv -> do
         (result, logs) <-
           runWriterLoggingT $
-            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 0) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 0) RepeatableIfIdempotent numberClient clientEnv
         case result of
           Left (CircuitBreakerErrorUnderlying scrubbed) ->
             [TE.decodeUtf8Lenient (fromLogStr msg) | (_, _, _, msg) <- logs]
@@ -217,7 +218,7 @@ spec = do
       withServer status503 $ \served clientEnv -> do
         (result, logs) <-
           runWriterLoggingT $
-            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelWarn) (limitRetries 2) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelWarn) (limitRetries 2) RepeatableIfIdempotent numberClient clientEnv
         statusOf result `shouldBe` Just status503
         readIORef served `shouldReturn` 3
         [() | (_, _, LevelError, _) <- logs] `shouldBe` []
@@ -226,7 +227,7 @@ spec = do
       withServer status503 $ \_ clientEnv -> do
         (_, logs) <-
           runWriterLoggingT $
-            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 1) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 1) RepeatableIfIdempotent numberClient clientEnv
         [level | (_, _, level, _) <- logs]
           `shouldBe` [LevelWarn, LevelDebug, LevelWarn, LevelError]
 
@@ -235,20 +236,20 @@ spec = do
         breaker <- newBreaker 3
         result <-
           runNoLoggingT $
-            runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 10) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 10) RepeatableIfIdempotent numberClient clientEnv
         statusOf result `shouldBe` Just status503
         readIORef served `shouldReturn` 3
         rejected <-
           runNoLoggingT $
-            runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 10) numberClient clientEnv
+            runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 10) RepeatableIfIdempotent numberClient clientEnv
         rejected `shouldBe` Left CircuitBreakerErrorOpen
         readIORef served `shouldReturn` 3
 
     it "does not count a response that says no against the breaker" $
       withServer status404 $ \served clientEnv -> do
         breaker <- newBreaker 1
-        _ <- runNoLoggingT $ runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) numberClient clientEnv
-        second <- runNoLoggingT $ runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) numberClient clientEnv
+        _ <- runNoLoggingT $ runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) RepeatableIfIdempotent numberClient clientEnv
+        second <- runNoLoggingT $ runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) RepeatableIfIdempotent numberClient clientEnv
         statusOf second `shouldBe` Just status404
         readIORef served `shouldReturn` 2
 
@@ -272,8 +273,8 @@ spec = do
             )
         let clientEnv = Streaming.mkClientEnv man (BaseUrl Http "127.0.0.1" port "")
         let streamingNumberClient = Streaming.client (Proxy @NumberAPI) (Just "wnxczrmtabdywlrw")
-        _ <- runNoLoggingT $ runStreamingClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) streamingNumberClient clientEnv
-        rejected <- runNoLoggingT $ runStreamingClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) streamingNumberClient clientEnv
+        _ <- runNoLoggingT $ runStreamingClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) RepeatableIfIdempotent streamingNumberClient clientEnv
+        rejected <- runNoLoggingT $ runStreamingClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 0) RepeatableIfIdempotent streamingNumberClient clientEnv
         rejected `shouldBe` Left CircuitBreakerErrorOpen
         readIORef served `shouldReturn` 1
 
@@ -285,6 +286,33 @@ spec = do
       describeClientFault apiKeyPolicy (Left (failureResponseWith status404) :: Either ClientError ()) `shouldBe` Nothing
     it "does not describe a success" $
       describeClientFault apiKeyPolicy (Right () :: Either ClientError ()) `shouldBe` Nothing
+
+  describe "clientMayRepeat" $ do
+    it "repeats anything when the call says it may" $
+      map (clientMayRepeat RepeatableAlways) [Left (ConnectionError (toException (userError "refused"))), Right ()]
+        `shouldBe` [True, True]
+    it "repeats a failure of an idempotent method" $
+      clientMayRepeat RepeatableIfIdempotent (Left (failureResponseWith status503) :: Either ClientError ())
+        `shouldBe` True
+    it "does not repeat a failure whose method it cannot tell" $
+      clientMayRepeat RepeatableIfIdempotent (Left (ConnectionError (toException (userError "refused"))) :: Either ClientError ())
+        `shouldBe` False
+    it "does not repeat a success" $
+      clientMayRepeat RepeatableIfIdempotent (Right () :: Either ClientError ())
+        `shouldBe` False
+
+  describe "clientErrorMethod" $ do
+    it "reads the method of a response that failed" $
+      clientErrorMethod (failureResponseWith status503) `shouldBe` Just methodHead
+    it "reads the method of a request that could not connect" $ do
+      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
+      clientErrorMethod (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ConnectionTimeout)))
+        `shouldBe` Just methodPost
+    it "reads no method from a URL that could not be read" $
+      clientErrorMethod (ConnectionError (toException (HTTP.InvalidUrlException "nope" "bad")))
+        `shouldBe` Nothing
+    it "reads no method from any other connection error" $
+      clientErrorMethod (ConnectionError (toException (userError "refused"))) `shouldBe` Nothing
 
   describe "shouldRetryClientError" $ do
     let someResponse =

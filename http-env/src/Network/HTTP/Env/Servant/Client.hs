@@ -8,7 +8,9 @@ module Network.HTTP.Env.Servant.Client
     servantClientEnv,
     peekClientEnv,
     callClient,
+    callClientWith,
     callStreamingClient,
+    callStreamingClientWith,
     clientErrorRateLimitWait,
   )
 where
@@ -23,6 +25,7 @@ import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, peekFailureBudget)
 import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError, HttpEnvReport (..), HttpRetryPolicy (..), httpEnvError)
+import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy (LogPolicy)
 import Network.HTTP.Env.Pacing (RequestLimiter, waitForRequest)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders, isRateLimited, rateLimitWait)
@@ -53,29 +56,39 @@ data ClientEnv = ClientEnv
 
 -- | A t'ClientEnv' for a base URL, sharing every layer of the given t'HttpEnv'.
 servantClientEnv :: HttpEnv -> Servant.BaseUrl -> (Servant.ClientError -> LogLevel) -> ClientEnv
-servantClientEnv httpEnv baseUrl errorLogLevel =
-  let HttpRetryPolicy policy = httpEnvRetryPolicy httpEnv
-   in ClientEnv
-        { clientEnvBase = Servant.mkClientEnv (httpEnvManager httpEnv) baseUrl,
-          clientEnvRetryPolicy = ClientRetryPolicy policy,
-          clientEnvCircuitBreaker = httpEnvCircuitBreaker httpEnv,
-          clientEnvFailureBudget = httpEnvFailureBudget httpEnv,
-          clientEnvRequestLimiter = httpEnvRequestLimiter httpEnv,
-          clientEnvErrorLogLevel = errorLogLevel,
-          clientEnvLogPolicy = httpEnvLogPolicy httpEnv,
-          clientEnvRateLimitHeaders = httpEnvRateLimitHeaders httpEnv
-        }
+-- Matched positionally so that a new field fails to compile here.
+servantClientEnv (HttpEnv manager (HttpRetryPolicy policy) breaker budget limiter logPolicy rateLimitHeaders) baseUrl errorLogLevel =
+  ClientEnv
+    { clientEnvBase = Servant.mkClientEnv manager baseUrl,
+      clientEnvRetryPolicy = ClientRetryPolicy policy,
+      clientEnvCircuitBreaker = breaker,
+      clientEnvFailureBudget = budget,
+      clientEnvRequestLimiter = limiter,
+      clientEnvErrorLogLevel = errorLogLevel,
+      clientEnvLogPolicy = logPolicy,
+      clientEnvRateLimitHeaders = rateLimitHeaders
+    }
 
 -- | Run a one-shot servant request through the env's layers.
+-- A request whose method is not idempotent is not sent again.
 callClient ::
   (MonadIO m, MonadLogger m) =>
   ClientEnv ->
   Servant.ClientM a ->
   m (Either (HttpEnvError Servant.ClientError) a)
-callClient env func = do
+callClient = callClientWith RepeatableIfIdempotent
+
+-- | 'callClient', saying whether the request may be sent again after a fault.
+callClientWith ::
+  (MonadIO m, MonadLogger m) =>
+  Repeatable ->
+  ClientEnv ->
+  Servant.ClientM a ->
+  m (Either (HttpEnvError Servant.ClientError) a)
+callClientWith repeatable env func = do
   forM_ (clientEnvRequestLimiter env) waitForRequest
   let ClientRetryPolicy policy = clientEnvRetryPolicy env
-  result <- runClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
+  result <- runClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy repeatable func (clientEnvBase env)
   classifyCallError env result
 
 -- | Streaming counterpart of 'callClient'.
@@ -84,10 +97,19 @@ callStreamingClient ::
   ClientEnv ->
   Streaming.ClientM a ->
   m (Either (HttpEnvError Servant.ClientError) a)
-callStreamingClient env func = do
+callStreamingClient = callStreamingClientWith RepeatableIfIdempotent
+
+-- | Streaming counterpart of 'callClientWith'.
+callStreamingClientWith ::
+  (MonadIO m, MonadLogger m, NFData a) =>
+  Repeatable ->
+  ClientEnv ->
+  Streaming.ClientM a ->
+  m (Either (HttpEnvError Servant.ClientError) a)
+callStreamingClientWith repeatable env func = do
   forM_ (clientEnvRequestLimiter env) waitForRequest
   let ClientRetryPolicy policy = clientEnvRetryPolicy env
-  result <- runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
+  result <- runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy repeatable func (clientEnvBase env)
   classifyCallError env result
 
 -- | Tell a spent quota apart from any other failure of a call.

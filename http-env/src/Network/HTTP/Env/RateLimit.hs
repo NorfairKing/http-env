@@ -17,6 +17,7 @@ module Network.HTTP.Env.RateLimit
     rateLimitLimit,
     structuredParameter,
     httpExceptionRateLimitWait,
+    responseRateLimitWait,
     rateLimitMinimumWait,
     rateLimitMaximumWait,
     rateLimitRetryMargin,
@@ -26,11 +27,12 @@ where
 import Control.Applicative ((<|>))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as SB
+import Data.Foldable (asum)
 import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Read as Text.Read
-import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
+import Data.Time (NominalDiffTime, UTCTime, defaultTimeLocale, diffUTCTime, parseTimeM)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Data.Validity (Validity)
 import Data.Word (Word8)
@@ -38,6 +40,7 @@ import GHC.Generics (Generic)
 import Network.HTTP.Client
   ( HttpException (..),
     HttpExceptionContent (..),
+    Response,
     responseHeaders,
     responseStatus,
   )
@@ -82,7 +85,7 @@ isRateLimited convention code headers =
       RateLimitHeadersXRateLimit ->
         code == 403
           && ( lookup "X-RateLimit-Remaining" headers == Just "0"
-                 || isJust (retryAfterWait headers)
+                 || retryAfterIsReadable headers
              )
       RateLimitHeadersRateLimitReset -> False
       RateLimitHeadersStructured -> False
@@ -94,16 +97,37 @@ isRateLimited convention code headers =
 rateLimitWait :: RateLimitHeaders -> UTCTime -> [Header] -> NominalDiffTime
 rateLimitWait convention now headers =
   let asked :: Maybe NominalDiffTime
-      asked = retryAfterWait headers <|> resetWait convention now headers
+      asked = retryAfterWait now headers <|> resetWait convention now headers
    in max rateLimitMinimumWait . min rateLimitMaximumWait $ case asked of
         Nothing -> rateLimitMinimumWait
         Just wait -> wait + rateLimitRetryMargin
 
--- | @Retry-After@ in seconds. An HTTP date is not read.
-retryAfterWait :: [Header] -> Maybe NominalDiffTime
-retryAfterWait headers = do
+-- | @Retry-After@, in seconds or as an HTTP date.
+retryAfterWait :: UTCTime -> [Header] -> Maybe NominalDiffTime
+retryAfterWait now headers = do
   value <- lookup hRetryAfter headers
-  intToNominalDiffTime <$> readWholeInt value
+  (intToNominalDiffTime <$> readWholeInt value)
+    <|> ((`diffUTCTime` now) <$> parseHttpDate value)
+
+-- | Whether @Retry-After@ is there and reads as seconds or an HTTP date.
+retryAfterIsReadable :: [Header] -> Bool
+retryAfterIsReadable headers = case lookup hRetryAfter headers of
+  Nothing -> False
+  Just value -> isJust (readWholeInt value) || isJust (parseHttpDate value)
+
+-- | The three formats RFC 9110 asks a recipient to accept.
+parseHttpDate :: ByteString -> Maybe UTCTime
+parseHttpDate value =
+  let parseAs :: String -> Maybe UTCTime
+      parseAs format = parseTimeM True defaultTimeLocale format (Text.unpack (TE.decodeLatin1 value))
+   in asum
+        ( map
+            parseAs
+            [ "%a, %d %b %Y %H:%M:%S GMT",
+              "%A, %d-%b-%y %H:%M:%S GMT",
+              "%a %b %e %H:%M:%S %Y"
+            ]
+        )
 
 -- | How far off the convention's reset is; negative once it has passed.
 resetWait :: RateLimitHeaders -> UTCTime -> [Header] -> Maybe NominalDiffTime
@@ -139,10 +163,15 @@ rateLimitLimit convention headers = case convention of
 -- | The wait, if this exception is a refusal for a spent quota.
 httpExceptionRateLimitWait :: RateLimitHeaders -> UTCTime -> HttpException -> Maybe NominalDiffTime
 httpExceptionRateLimitWait convention now = \case
-  HttpExceptionRequest _ (StatusCodeException response _)
-    | isRateLimited convention (HTTP.statusCode (responseStatus response)) (responseHeaders response) ->
-        Just $ rateLimitWait convention now (responseHeaders response)
+  HttpExceptionRequest _ (StatusCodeException response _) -> responseRateLimitWait convention now response
   _ -> Nothing
+
+-- | The wait, if this response is a refusal for a spent quota.
+responseRateLimitWait :: RateLimitHeaders -> UTCTime -> Response body -> Maybe NominalDiffTime
+responseRateLimitWait convention now response =
+  if isRateLimited convention (HTTP.statusCode (responseStatus response)) (responseHeaders response)
+    then Just (rateLimitWait convention now (responseHeaders response))
+    else Nothing
 
 -- | A parameter of the structured header, such as @t@ in
 -- @RateLimit: "default";r=0;t=42@.

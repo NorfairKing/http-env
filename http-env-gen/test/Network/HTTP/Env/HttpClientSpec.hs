@@ -6,6 +6,8 @@ module Network.HTTP.Env.HttpClientSpec (spec) where
 import Control.Monad (replicateM_)
 import Control.Monad.Logger.CallStack (LogLevel (LevelInfo, LevelWarn), runLoggingT, runNoLoggingT)
 import Control.Retry (limitRetries)
+import qualified Data.ByteString as SB
+import qualified Data.ByteString.Lazy as LB
 import Data.Either (isLeft)
 import Data.Foldable (toList)
 import Data.IORef
@@ -16,10 +18,11 @@ import Network.HTTP.Client
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient
+import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy (defaultLogPolicy)
 import Network.HTTP.Env.Pacing (keyedLimiter, newKeyedLimiters, newRequestLimiter)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..))
-import Network.HTTP.Types (status200, status429, status503)
+import Network.HTTP.Types (status200, status403, status429, status503)
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
 import System.Timeout (timeout)
@@ -50,8 +53,8 @@ spec = do
             httpEnvLogPolicy = defaultLogPolicy,
             httpEnvRateLimitHeaders = Nothing
           }
-        `shouldBe` 1234
-    it "is the default reset timeout without a breaker" $ do
+        `shouldBe` Just 1234
+    it "is nothing without a breaker" $ do
       man <- newManager defaultManagerSettings
       httpEnvResetTimeout
         HttpEnv
@@ -63,7 +66,7 @@ spec = do
             httpEnvLogPolicy = defaultLogPolicy,
             httpEnvRateLimitHeaders = Nothing
           }
-        `shouldBe` circuitBreakerSettingsResetTimeout defaultCircuitBreakerSettings
+        `shouldBe` Nothing
 
   describe "httpEnvErrorCircuitBreakerError" $
     it "forgets only whether a failure was a spent quota" $
@@ -108,6 +111,69 @@ spec = do
         req <- parseRequest (concat ["POST http://127.0.0.1:", show serverPort, "/"])
         _ <- runNoLoggingT (httpCall env req)
         readIORef served `shouldReturn` 1
+        writeIORef served 0
+        _ <- runNoLoggingT (httpCallWith RepeatableAlways env req)
+        readIORef served `shouldReturn` 4
+
+    it "reads a response that was not thrown by the env's own convention" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
+              }
+      let application _ respond = respond (responseLBS status403 [("X-RateLimit-Remaining", "0")] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseRequest (concat ["http://127.0.0.1:", show serverPort, "/"])
+        result <- runNoLoggingT (httpCall env req)
+        case result of
+          Right response -> responseStatus response `shouldBe` status403
+          Left _ -> expectationFailure "expected the 403 itself"
+
+    it "reads the wait of a response that was not thrown by the env's own convention" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
+              }
+      let application _ respond = respond (responseLBS status429 [("RateLimit", "\"default\";r=0;t=600")] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseRequest (concat ["http://127.0.0.1:", show serverPort, "/"])
+        result <- runNoLoggingT (httpCall env req)
+        case result of
+          Left (HttpEnvErrorRateLimited quotaWait _) -> quotaWait `shouldBe` 60
+          _ -> expectationFailure "expected a spent quota"
+
+    it "reads the wait of a response that was not thrown by no convention but the env's" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Just RateLimitHeadersStructured
+              }
+      let application _ respond = respond (responseLBS status429 [("RateLimit-Reset", "9999999999")] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseRequest (concat ["http://127.0.0.1:", show serverPort, "/"])
+        result <- runNoLoggingT (httpCall env req)
+        case result of
+          Left (HttpEnvErrorRateLimited quotaWait _) -> quotaWait `shouldBe` 60
+          _ -> expectationFailure "expected a spent quota"
 
     it "tells a spent quota apart in a response that was not thrown" $ do
       man <- newManager defaultManagerSettings
@@ -121,12 +187,15 @@ spec = do
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
               }
-      let application _ respond = respond (responseLBS status429 [("Retry-After", "120")] "")
+      let application _ respond = respond (responseLBS status429 [("Retry-After", "120")] (LB.replicate 2000 120))
       Warp.testWithApplication (pure application) $ \serverPort -> do
         req <- parseRequest (concat ["http://127.0.0.1:", show serverPort, "/"])
         result <- runNoLoggingT (httpCall env req)
         case result of
-          Left (HttpEnvErrorRateLimited quotaWait _) -> quotaWait `shouldBe` 125
+          Left (HttpEnvErrorRateLimited quotaWait (HttpExceptionRequest _ (StatusCodeException response body))) -> do
+            quotaWait `shouldBe` 125
+            responseStatus response `shouldBe` status429
+            body `shouldBe` SB.replicate 1024 120
           _ -> expectationFailure "expected a spent quota"
 
     it "counts a spent quota as an answer, which resets the breaker's count of failures" $ do
@@ -225,7 +294,7 @@ spec = do
       r <- runNoLoggingT (httpCall env req)
       r `shouldSatisfy` isLeft
 
-    it "logs every attempt that fails to connect at warn, including the ones it retries" $ do
+    it "logs every attempt that fails to connect at warn, once" $ do
       man <- newManager defaultManagerSettings
       req <- parseRequest "http://127.0.0.1:1/"
       let env =
@@ -243,7 +312,7 @@ spec = do
             atomicModifyIORef' logsRef (\logs -> (logs Seq.|> level, ()))
       _ <- runLoggingT (httpCall env req) captureLogger
       toList <$> readIORef logsRef
-        `shouldReturn` [LevelInfo, LevelWarn, LevelWarn, LevelInfo, LevelWarn]
+        `shouldReturn` [LevelInfo, LevelWarn, LevelInfo, LevelWarn]
 
     it "counts each failed attempt against the failure budget" $ do
       man <- newManager defaultManagerSettings

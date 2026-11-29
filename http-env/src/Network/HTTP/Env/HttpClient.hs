@@ -8,6 +8,7 @@ module Network.HTTP.Env.HttpClient
     httpEnvResetTimeout,
     withRequestLimiter,
     httpCall,
+    httpCallWith,
     HttpEnvError (..),
     httpEnvError,
     httpEnvErrorCircuitBreakerError,
@@ -25,10 +26,10 @@ import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
 import Network.HTTP.Client (HttpException, Manager, Request, Response)
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, FailureBudgetReport, peekFailureBudget)
-import Network.HTTP.Env.HttpClient.Retry (httpLbsWithRetry)
+import Network.HTTP.Env.HttpClient.Retry (Repeatable (..), httpLbsWithRetry, responseAsHttpException)
 import Network.HTTP.Env.LogPolicy (LogPolicy)
 import Network.HTTP.Env.Pacing (RequestLimiter, waitForRequest)
-import Network.HTTP.Env.RateLimit (RateLimitHeaders, httpExceptionRateLimitWait)
+import Network.HTTP.Env.RateLimit (RateLimitHeaders, httpExceptionRateLimitWait, responseRateLimitWait)
 import UnliftIO
 
 -- | A retry policy usable in any 'MonadIO'.
@@ -51,31 +52,40 @@ data HttpEnv = HttpEnv
 withRequestLimiter :: RequestLimiter -> HttpEnv -> HttpEnv
 withRequestLimiter limiter env = env {httpEnvRequestLimiter = Just limiter}
 
--- | The reset timeout of this env's breaker, or the default without one.
-httpEnvResetTimeout :: HttpEnv -> NominalDiffTime
-httpEnvResetTimeout =
-  maybe
-    (circuitBreakerSettingsResetTimeout defaultCircuitBreakerSettings)
-    circuitBreakerResetTimeout
-    . httpEnvCircuitBreaker
+-- | The reset timeout of this env's breaker, if it has one.
+httpEnvResetTimeout :: HttpEnv -> Maybe NominalDiffTime
+httpEnvResetTimeout = fmap circuitBreakerResetTimeout . httpEnvCircuitBreaker
 
 -- | Perform an HTTP request through the env's layers and read the whole body.
--- A spent quota is read from the exception a refusal throws, as with
--- 'Network.HTTP.Client.parseUrlThrow'.
--- The request limiter is debited once per call, not per attempt.
+-- A request whose method is not idempotent is not sent again.
 httpCall ::
   (MonadLogger m, MonadUnliftIO m) =>
   HttpEnv ->
   Request ->
   m (Either (HttpEnvError HttpException) (Response LB.ByteString))
-httpCall env request = do
+httpCall = httpCallWith RepeatableIfIdempotent
+
+-- | 'httpCall', saying whether the request may be sent again after a fault.
+-- A spent quota is told apart whether the request throws on a refusal, as
+-- with 'Network.HTTP.Client.parseUrlThrow', or not.
+-- The request limiter is debited once per call, not per attempt.
+httpCallWith ::
+  (MonadLogger m, MonadUnliftIO m) =>
+  Repeatable ->
+  HttpEnv ->
+  Request ->
+  m (Either (HttpEnvError HttpException) (Response LB.ByteString))
+httpCallWith repeatable env request = do
   forM_ (httpEnvRequestLimiter env) waitForRequest
   let policy = case httpEnvRetryPolicy env of HttpRetryPolicy p -> p
-  result <- httpLbsWithRetry (httpEnvLogPolicy env) (httpEnvCircuitBreaker env) (httpEnvFailureBudget env) policy request (httpEnvManager env)
+  result <- httpLbsWithRetry (httpEnvLogPolicy env) (httpEnvCircuitBreaker env) (httpEnvFailureBudget env) policy repeatable request (httpEnvManager env)
   now <- liftIO getCurrentTime
   pure $ case result of
     Left err -> Left (httpEnvError (fmap httpExceptionRateLimitWait (httpEnvRateLimitHeaders env)) now err)
-    Right response -> Right response
+    Right response ->
+      case httpEnvRateLimitHeaders env >>= \convention -> responseRateLimitWait convention now response of
+        Just quotaWait -> Left (HttpEnvErrorRateLimited quotaWait (responseAsHttpException (httpEnvLogPolicy env) request response))
+        Nothing -> Right response
 
 -- | How a call through an env failed.
 data HttpEnvError e

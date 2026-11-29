@@ -22,6 +22,7 @@ import qualified Network.HTTP.Client as HTTP
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient
+import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy
 import Network.HTTP.Env.Pacing (newRequestLimiter)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..), rateLimitMinimumWait)
@@ -47,6 +48,8 @@ spec = do
       postNumberClient = client (Proxy @PostNumberAPI)
   let streamingNumberClient :: Streaming.ClientM Int
       streamingNumberClient = Streaming.client (Proxy @NumberAPI)
+  let streamingPostNumberClient :: Streaming.ClientM Int
+      streamingPostNumberClient = Streaming.client (Proxy @PostNumberAPI)
 
   let serving :: IORef Int -> Status -> Application
       serving served status _ respond = do
@@ -177,6 +180,18 @@ spec = do
         _ <- runNoLoggingT (callClient (servantClientEnv httpEnv baseUrl (const LevelError)) postNumberClient)
         readIORef served `shouldReturn` 1
 
+    it "sends a POST again after a fault when the call says it may" $
+      withServer status503 $ \served baseUrl -> do
+        httpEnv <- newEnv 100 3
+        _ <- runNoLoggingT (callClientWith RepeatableAlways (servantClientEnv httpEnv baseUrl (const LevelError)) postNumberClient)
+        readIORef served `shouldReturn` 4
+
+    it "sends a GET again after a fault" $
+      withServer status503 $ \served baseUrl -> do
+        httpEnv <- newEnv 100 3
+        _ <- runNoLoggingT (callClient (servantClientEnv httpEnv baseUrl (const LevelError)) numberClient)
+        readIORef served `shouldReturn` 4
+
     it "logs a failure it does not retry at no level but the one it is given" $
       withServer status404 $ \_ baseUrl -> do
         httpEnv <- newEnv 5 0
@@ -266,6 +281,18 @@ spec = do
         httpEnv <- newEnv 5 0
         (_, logs) <- runWriterLoggingT (callStreamingClient (servantClientEnv httpEnv baseUrl (const (LevelOther "chosen"))) streamingNumberClient)
         [() | (_, _, LevelOther "chosen", _) <- logs] `shouldBe` [()]
+
+    it "does not send a POST again after a fault" $
+      withServer status503 $ \served baseUrl -> do
+        httpEnv <- newEnv 100 3
+        _ <- runNoLoggingT (callStreamingClient (servantClientEnv httpEnv baseUrl (const LevelError)) streamingPostNumberClient)
+        readIORef served `shouldReturn` 1
+
+    it "sends a POST again after a fault when the call says it may" $
+      withServer status503 $ \served baseUrl -> do
+        httpEnv <- newEnv 100 3
+        _ <- runNoLoggingT (callStreamingClientWith RepeatableAlways (servantClientEnv httpEnv baseUrl (const LevelError)) streamingPostNumberClient)
+        readIORef served `shouldReturn` 4
 
     it "logs a failure it does not retry at no level but the one it is given" $
       withServer status404 $ \_ baseUrl -> do

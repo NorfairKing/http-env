@@ -75,8 +75,12 @@ spec = do
         isRateLimited RateLimitHeadersXRateLimit 403 [("X-RateLimit-Remaining", "4999")]
           `shouldBe` False
 
-      it "does not count a Retry-After it cannot read" $
+      it "counts a Retry-After given as an HTTP date" $
         isRateLimited RateLimitHeadersXRateLimit 403 [("X-RateLimit-Remaining", "4999"), ("Retry-After", "Mon, 12 Jan 1970 13:56:40 GMT")]
+          `shouldBe` True
+
+      it "does not count a Retry-After it cannot read" $
+        isRateLimited RateLimitHeadersXRateLimit 403 [("X-RateLimit-Remaining", "4999"), ("Retry-After", "soon")]
           `shouldBe` False
 
       it "does not read a spent quota out of a successful response" $
@@ -263,6 +267,15 @@ spec = do
 
       it "reads a Retry-After given as an HTTP date" $
         rateLimitWait RateLimitHeadersRateLimitReset answeredAt [("Retry-After", "Mon, 12 Jan 1970 13:48:40 GMT")]
+          `shouldBe` 125
+      it "reads a Retry-After given as an RFC 850 date" $
+        rateLimitWait RateLimitHeadersRateLimitReset answeredAt [("Retry-After", "Monday, 12-Jan-70 13:48:40 GMT")]
+          `shouldBe` 125
+      it "reads a Retry-After given as an asctime date" $
+        rateLimitWait RateLimitHeadersRateLimitReset answeredAt [("Retry-After", "Mon Jan 12 13:48:40 1970")]
+          `shouldBe` 125
+      it "reads an HTTP date with space around it" $
+        rateLimitWait RateLimitHeadersRateLimitReset answeredAt [("Retry-After", " Mon, 12 Jan 1970 13:48:40 GMT ")]
           `shouldBe` 125
 
       it "prefers Retry-After to the window's reset" $

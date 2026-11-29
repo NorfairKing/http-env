@@ -26,6 +26,7 @@ ghc-options:
 extra-source-files:
 - LICENSE
 - CHANGELOG.md
+- CHANGELOG.md
 - test_resources/**/*
 
 dependencies:

@@ -26,7 +26,8 @@ import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, recordFailureNow)
 import Network.HTTP.Env.Numeric (wordToInt)
 
--- | Retry faulty results, running each attempt through the breaker.
+-- | Retry faulty results that may be sent again, running each attempt through
+-- the breaker.
 -- Fault descriptions are logged as they are, so they must already be scrubbed.
 retryingWithCircuitBreaker ::
   forall m e a.
@@ -35,9 +36,10 @@ retryingWithCircuitBreaker ::
   Maybe FailureBudgetEnv ->
   RetryPolicyM m ->
   (Either e a -> Maybe String) ->
+  (Either e a -> Bool) ->
   (RetryStatus -> m (Either e a)) ->
   m (Either (CircuitBreakerError e) a)
-retryingWithCircuitBreaker mBreaker mBudget policy describeFault act =
+retryingWithCircuitBreaker mBreaker mBudget policy describeFault mayRepeat act =
   let classify :: Either e a -> Outcome
       classify res = case describeFault res of
         Nothing -> OutcomeCircuitShouldStayClosed
@@ -61,9 +63,9 @@ retryingWithCircuitBreaker mBreaker mBudget policy describeFault act =
    in case mBreaker of
         Nothing ->
           left CircuitBreakerErrorUnderlying
-            <$> retrying policy (\_ res -> pure (saysFaulty (classify res))) loggedAct
+            <$> retrying policy (\_ res -> pure (saysFaulty (classify res) && mayRepeat res)) loggedAct
         Just breaker ->
-          retrying policy (keepTrying breaker classify) $ \retryStatus ->
+          retrying policy (keepTrying breaker classify mayRepeat) $ \retryStatus ->
             guardCircuitBreaker breaker classify (loggedAct retryStatus)
 
 -- | How many requests one call may make, including the first; at least 1.
@@ -101,13 +103,15 @@ keepTrying ::
   (MonadIO m) =>
   CircuitBreakerEnv ->
   (Either e a -> Outcome) ->
+  (Either e a -> Bool) ->
   RetryStatus ->
   Either (CircuitBreakerError e) a ->
   m Bool
-keepTrying breaker classify _ =
+keepTrying breaker classify mayRepeat _ =
   let again :: Either e a -> m Bool
       again res
         | not (saysFaulty (classify res)) = pure False
+        | not (mayRepeat res) = pure False
         | otherwise = takingTraffic <$> readCircuitBreakerState breaker
    in \case
         Left CircuitBreakerErrorOpen -> pure False

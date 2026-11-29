@@ -105,6 +105,8 @@ module Network.HTTP.Env
     -- | A spent quota is told apart only for an env whose settings choose
     -- t'RateLimitHeaders'.
     httpCall,
+    httpCallWith,
+    Repeatable (..),
     HttpEnvError (..),
     httpEnvErrorCircuitBreakerError,
     CircuitBreakerError (..),
@@ -126,7 +128,8 @@ where
 import Network.HTTP.Env.CircuitBreaker (CircuitBreakerError (..), CircuitBreakerSettings (..), CircuitReport (..))
 import Network.HTTP.Env.CircuitBreaker.Retry (Attempts (..))
 import Network.HTTP.Env.FailureBudget (FailureBudgetReport (..), FailureBudgetSettings (..), FailureBudgetStatus (..))
-import Network.HTTP.Env.HttpClient (HttpEnv, HttpEnvError (..), HttpEnvReport (..), httpCall, httpEnvErrorCircuitBreakerError, peekHttpEnv, withRequestLimiter)
+import Network.HTTP.Env.HttpClient (HttpEnv, HttpEnvError (..), HttpEnvReport (..), httpCall, httpCallWith, httpEnvErrorCircuitBreakerError, peekHttpEnv, withRequestLimiter)
+import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy (LogPolicy (..), defaultLogPolicy)
 import Network.HTTP.Env.Manager (tlsManagerSettingsWithMaxHeaderLength, withUserAgent)
 import Network.HTTP.Env.Metrics (httpEnvReportValue, httpEnvSample)

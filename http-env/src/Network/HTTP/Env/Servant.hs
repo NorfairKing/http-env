@@ -20,7 +20,9 @@ module Network.HTTP.Env.Servant
     ClientEnv,
     servantClientEnv,
     callClient,
+    callClientWith,
     callStreamingClient,
+    callStreamingClientWith,
     peekClientEnv,
 
     -- * Everything in "Network.HTTP.Env"
@@ -29,4 +31,4 @@ module Network.HTTP.Env.Servant
 where
 
 import Network.HTTP.Env
-import Network.HTTP.Env.Servant.Client (ClientEnv, callClient, callStreamingClient, peekClientEnv, servantClientEnv)
+import Network.HTTP.Env.Servant.Client (ClientEnv, callClient, callClientWith, callStreamingClient, callStreamingClientWith, peekClientEnv, servantClientEnv)
