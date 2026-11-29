@@ -51,7 +51,7 @@ data ClientEnv = ClientEnv
     clientEnvRateLimitHeaders :: !(Maybe RateLimitHeaders)
   }
 
--- | A 'ClientEnv' for a base URL, sharing every layer of the given 'HttpEnv'.
+-- | A t'ClientEnv' for a base URL, sharing every layer of the given t'HttpEnv'.
 servantClientEnv :: HttpEnv -> Servant.BaseUrl -> (Servant.ClientError -> LogLevel) -> ClientEnv
 servantClientEnv httpEnv baseUrl errorLogLevel =
   let HttpRetryPolicy policy = httpEnvRetryPolicy httpEnv

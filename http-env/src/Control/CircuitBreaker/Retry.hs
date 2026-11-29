@@ -67,7 +67,10 @@ retryingWithCircuitBreaker mBreaker mBudget policy describeFault act =
             guardCircuitBreaker breaker classify (loggedAct retryStatus)
 
 -- | How many requests one call may make, including the first; at least 1.
-newtype Attempts = Attempts {unAttempts :: Word}
+newtype Attempts = Attempts
+  { -- | The number of requests.
+    unAttempts :: Word
+  }
   deriving (Show, Eq, Generic)
 
 instance Validity Attempts where

@@ -1,9 +1,9 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TypeApplications #-}
 
--- | Retrying servant client calls, and where a 'ClientError' becomes a value.
+-- | Retrying servant client calls, and where a 'Servant.Client.ClientError' becomes a value.
 --
--- [tag:NoUnscrubbedClientError] Every 'ClientError' handed out of this module
+-- [tag:NoUnscrubbedClientError] Every 'Servant.Client.ClientError' handed out of this module
 -- has been through 'scrubClientError', for the same reason as
 -- [ref:NoUnscrubbedHttpException]: it carries the request we sent.
 module Servant.Client.Retry

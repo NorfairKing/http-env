@@ -51,7 +51,7 @@ httpLbsWithRetry logPolicy mBreaker mBudget policy request man =
     catchAsHttpException logPolicy request (tryHttpOnce logPolicy retryStatus request man)
 
 -- | Fold what an HTTP request can throw into a scrubbed 'HttpException'.
--- An 'ErrorCall' propagates: it is a bug, not evidence that the server is down.
+-- An 'Control.Exception.ErrorCall' propagates: it is a bug, not evidence that the server is down.
 -- [ref:NoUnscrubbedHttpException]
 catchAsHttpException :: (MonadUnliftIO m) => LogPolicy -> Request -> m a -> m (Either HttpException a)
 catchAsHttpException logPolicy request action =

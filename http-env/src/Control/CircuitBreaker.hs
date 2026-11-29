@@ -132,8 +132,10 @@ instance Validity CircuitReport
 
 -- | Either the breaker was open, or the call failed with its own error.
 data CircuitBreakerError e
-  = CircuitBreakerErrorOpen
-  | CircuitBreakerErrorUnderlying !e
+  = -- | The breaker is open, so nothing was sent.
+    CircuitBreakerErrorOpen
+  | -- | The call was made and failed with the dependency's own error.
+    CircuitBreakerErrorUnderlying !e
   deriving (Show, Eq, Generic)
 
 instance (Validity e) => Validity (CircuitBreakerError e)

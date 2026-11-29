@@ -78,7 +78,8 @@ data HttpEnvError e
     HttpEnvErrorCircuitOpen
   | -- | The dependency said a quota is spent; try again after the wait.
     HttpEnvErrorRateLimited !NominalDiffTime !e
-  | HttpEnvErrorFailed !e
+  | -- | Any other failure, with the dependency's own error.
+    HttpEnvErrorFailed !e
   deriving (Show, Eq)
 
 -- | Forget whether a failure was a spent quota, for a caller that treats a
@@ -100,7 +101,9 @@ httpEnvError mRateLimitWait now = \case
 
 -- | What an env's breaker and failure budget say, 'Nothing' for an absent one.
 data HttpEnvReport = HttpEnvReport
-  { httpEnvReportCircuit :: !(Maybe CircuitReport),
+  { -- | What the breaker is doing.
+    httpEnvReportCircuit :: !(Maybe CircuitReport),
+    -- | How much of the failure budget is spent.
     httpEnvReportFailureBudget :: !(Maybe FailureBudgetReport)
   }
   deriving (Show, Eq)

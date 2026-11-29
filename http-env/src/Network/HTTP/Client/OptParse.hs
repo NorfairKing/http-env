@@ -43,9 +43,13 @@ import OptEnvConf
 
 -- | Everything about how one dependency is called that an operator may tune.
 data HttpEnvSettings = HttpEnvSettings
-  { httpEnvSettingsAttemptsPerRequest :: !Attempts,
+  { -- | How many requests one call may make, retries included.
+    httpEnvSettingsAttemptsPerRequest :: !Attempts,
+    -- | How long to wait between the attempts of one call.
     httpEnvSettingsBackoff :: !Backoff,
+    -- | When to stop sending requests.
     httpEnvSettingsCircuitBreaker :: !CircuitBreakerSettings,
+    -- | When to report the dependency as unwell.
     httpEnvSettingsFailureBudget :: !FailureBudgetSettings,
     -- | Off unless chosen, because which headers a dependency sends is its own.
     httpEnvSettingsRateLimitHeaders :: !(Maybe RateLimitHeaders)
@@ -88,14 +92,21 @@ backoffPolicy :: (MonadIO m) => Backoff -> RetryPolicyM m
 backoffPolicy = \case
   BackoffFullJitter base -> fullJitterBackoff (round (base * 1_000_000))
 
--- | What an operator set of an 'HttpEnvSettings'; 'Nothing' leaves a field be.
+-- | What an operator set of a t'HttpEnvSettings'; 'Nothing' leaves a field be.
 data HttpEnvOverrides = HttpEnvOverrides
-  { httpEnvOverridesAttemptsPerRequest :: !(Maybe Attempts),
+  { -- | @attempts-per-request@
+    httpEnvOverridesAttemptsPerRequest :: !(Maybe Attempts),
+    -- | @backoff-base@
     httpEnvOverridesBackoffBase :: !(Maybe NominalDiffTime),
+    -- | @circuit-breaker-failure-threshold@
     httpEnvOverridesFailureThreshold :: !(Maybe Word),
+    -- | @circuit-breaker-reset-timeout@
     httpEnvOverridesResetTimeout :: !(Maybe NominalDiffTime),
+    -- | @failure-budget-failures@
     httpEnvOverridesFailureBudgetFailures :: !(Maybe Word),
+    -- | @failure-budget-window@
     httpEnvOverridesFailureBudgetWindow :: !(Maybe NominalDiffTime),
+    -- | @rate-limit-headers@; @Just Nothing@ turns it off.
     httpEnvOverridesRateLimitHeaders :: !(Maybe (Maybe RateLimitHeaders))
   }
   deriving (Show, Eq, Generic)
@@ -302,7 +313,7 @@ renderHttpEnvOverridesError = \case
   HttpEnvOverridesErrorWindowNotPositive -> "the failure budget window must be positive"
   HttpEnvOverridesErrorUnknownRateLimitHeaders s -> unwords ["unknown rate-limit headers:", show s]
 
--- | A live 'HttpEnv' with a fresh circuit breaker and failure budget.
+-- | A live t'HttpEnv' with a fresh circuit breaker and failure budget.
 newHttpEnv :: (MonadLoggerIO m) => Text -> HttpEnvSettings -> LogPolicy -> Manager -> m HttpEnv
 newHttpEnv envName settings logPolicy manager = do
   breaker <- newCircuitBreaker envName (httpEnvSettingsCircuitBreaker settings)

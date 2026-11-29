@@ -140,7 +140,9 @@ instance Validity FailureBudgetStatus
 
 -- | What a budget has to say about its dependency.
 data FailureBudgetReport = FailureBudgetReport
-  { failureBudgetReportFailures :: !Word,
+  { -- | Failed requests within the window, at most the budget's limit.
+    failureBudgetReportFailures :: !Word,
+    -- | Whether those exhaust the budget.
     failureBudgetReportStatus :: !FailureBudgetStatus
   }
   deriving (Show, Eq, Generic)
