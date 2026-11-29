@@ -67,6 +67,13 @@ spec = do
           }
         `shouldBe` circuitBreakerSettingsResetTimeout defaultCircuitBreakerSettings
 
+  describe "httpEnvErrorCircuitBreakerError" $
+    it "forgets only whether a failure was a spent quota" $
+      map
+        httpEnvErrorCircuitBreakerError
+        [HttpEnvErrorCircuitOpen, HttpEnvErrorRateLimited 60 (), HttpEnvErrorFailed ()]
+        `shouldBe` [CircuitBreakerErrorOpen, CircuitBreakerErrorUnderlying (), CircuitBreakerErrorUnderlying ()]
+
   describe "httpEnvError" $ do
     let now = posixSecondsToUTCTime 0
     it "says nothing was sent when the breaker is open" $

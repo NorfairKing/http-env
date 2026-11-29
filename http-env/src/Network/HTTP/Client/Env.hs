@@ -9,6 +9,7 @@ module Network.HTTP.Client.Env
     httpCall,
     HttpEnvError (..),
     httpEnvError,
+    httpEnvErrorCircuitBreakerError,
     HttpEnvReport (..),
     peekHttpEnv,
   )
@@ -79,6 +80,14 @@ data HttpEnvError e
     HttpEnvErrorRateLimited !NominalDiffTime !e
   | HttpEnvErrorFailed !e
   deriving (Show, Eq)
+
+-- | Forget whether a failure was a spent quota, for a caller that treats a
+-- spent quota like any other failure.
+httpEnvErrorCircuitBreakerError :: HttpEnvError e -> CircuitBreakerError e
+httpEnvErrorCircuitBreakerError = \case
+  HttpEnvErrorCircuitOpen -> CircuitBreakerErrorOpen
+  HttpEnvErrorRateLimited _ e -> CircuitBreakerErrorUnderlying e
+  HttpEnvErrorFailed e -> CircuitBreakerErrorUnderlying e
 
 -- | Tell a spent quota apart from any other failure, given how to read one.
 httpEnvError :: Maybe (UTCTime -> e -> Maybe NominalDiffTime) -> UTCTime -> CircuitBreakerError e -> HttpEnvError e
