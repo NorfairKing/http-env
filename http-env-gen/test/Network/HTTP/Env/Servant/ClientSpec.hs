@@ -174,6 +174,11 @@ spec = do
         (_, logs) <- runWriterLoggingT (callClient (servantClientEnv httpEnv baseUrl (const (LevelOther "chosen"))) numberClient)
         [() | (_, _, LevelOther "chosen", _) <- logs] `shouldBe` [()]
 
+    it "sends a POST again when it could not connect, since nothing was sent" $ do
+      httpEnv <- newEnv 100 3
+      (_, logs) <- runWriterLoggingT (callClient (servantClientEnv httpEnv (BaseUrl Http "127.0.0.1" 1 "") (const LevelError)) postNumberClient)
+      length [() | (_, _, LevelWarn, _) <- logs] `shouldBe` 4
+
     it "does not send a POST again after a fault" $
       withServer status503 $ \served baseUrl -> do
         httpEnv <- newEnv 100 3

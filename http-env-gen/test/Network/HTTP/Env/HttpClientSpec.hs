@@ -91,6 +91,25 @@ spec = do
         `shouldBe` HttpEnvErrorFailed ()
 
   describe "httpCall" $ do
+    it "sends a POST again when it could not connect, since nothing was sent" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 3),
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
+              }
+      req <- parseRequest "POST http://127.0.0.1:1/"
+      warnings <- newIORef (0 :: Int)
+      let captureLogger _loc _source level _msg =
+            if level == LevelWarn then atomicModifyIORef' warnings (\n -> (n + 1, ())) else pure ()
+      _ <- runLoggingT (httpCall env req) captureLogger
+      readIORef warnings `shouldReturn` 4
+
     it "does not send a POST again after a fault" $ do
       man <- newManager defaultManagerSettings
       let env =
