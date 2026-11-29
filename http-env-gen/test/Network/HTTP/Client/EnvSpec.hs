@@ -16,10 +16,12 @@ import Data.Foldable (toList)
 import Data.IORef
 import Data.Maybe (isNothing)
 import qualified Data.Sequence as Seq
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Network.HTTP.Client
 import Network.HTTP.Client.Env
 import Network.HTTP.Client.LogPolicy (defaultLogPolicy)
-import Network.HTTP.Types (status503)
+import Network.HTTP.Client.RateLimit (RateLimitHeaders (..))
+import Network.HTTP.Types (status429, status503)
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
 import System.Timeout (timeout)
@@ -47,7 +49,8 @@ spec = do
             httpEnvCircuitBreaker = Just breaker,
             httpEnvFailureBudget = Nothing,
             httpEnvTokenLimiter = Nothing,
-            httpEnvLogPolicy = defaultLogPolicy
+            httpEnvLogPolicy = defaultLogPolicy,
+            httpEnvRateLimitHeaders = Nothing
           }
         `shouldBe` 1234
     it "is the default reset timeout without a breaker" $ do
@@ -59,11 +62,63 @@ spec = do
             httpEnvCircuitBreaker = Nothing,
             httpEnvFailureBudget = Nothing,
             httpEnvTokenLimiter = Nothing,
-            httpEnvLogPolicy = defaultLogPolicy
+            httpEnvLogPolicy = defaultLogPolicy,
+            httpEnvRateLimitHeaders = Nothing
           }
         `shouldBe` circuitBreakerSettingsResetTimeout defaultCircuitBreakerSettings
 
+  describe "httpEnvError" $ do
+    let now = posixSecondsToUTCTime 0
+    it "says nothing was sent when the breaker is open" $
+      httpEnvError (Just (\_ () -> Just 60)) now (CircuitBreakerErrorOpen :: CircuitBreakerError ())
+        `shouldBe` HttpEnvErrorCircuitOpen
+    it "tells a spent quota apart" $
+      httpEnvError (Just (\_ () -> Just 60)) now (CircuitBreakerErrorUnderlying ())
+        `shouldBe` HttpEnvErrorRateLimited 60 ()
+    it "calls any other failure a failure" $
+      httpEnvError (Just (\_ () -> Nothing)) now (CircuitBreakerErrorUnderlying ())
+        `shouldBe` HttpEnvErrorFailed ()
+    it "reads no quota without headers to read it from" $
+      httpEnvError Nothing now (CircuitBreakerErrorUnderlying ())
+        `shouldBe` HttpEnvErrorFailed ()
+
   describe "httpCall" $ do
+    it "tells a spent quota apart, counting it against neither the breaker nor the budget" $ do
+      man <- newManager defaultManagerSettings
+      breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings {circuitBreakerSettingsFailureThreshold = 1})
+      budget <- newFailureBudget defaultFailureBudgetSettings {failureBudgetSettingsFailures = 1}
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 2),
+                httpEnvCircuitBreaker = Just breaker,
+                httpEnvFailureBudget = Just budget,
+                httpEnvTokenLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
+              }
+      served <- newIORef (0 :: Int)
+      let application _ respond = do
+            modifyIORef' served (+ 1)
+            respond (responseLBS status429 [("Retry-After", "120")] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseUrlThrow (concat ["http://127.0.0.1:", show serverPort, "/"])
+        result <- runNoLoggingT (httpCall env req)
+        case result of
+          Left (HttpEnvErrorRateLimited quotaWait _) -> quotaWait `shouldBe` 125
+          _ -> expectationFailure "expected a spent quota"
+        readIORef served `shouldReturn` 1
+        peekHttpEnv env
+          `shouldReturn` HttpEnvReport
+            { httpEnvReportCircuit = Just CircuitReportClosed,
+              httpEnvReportFailureBudget =
+                Just
+                  FailureBudgetReport
+                    { failureBudgetReportFailures = 0,
+                      failureBudgetReportStatus = FailureBudgetStatusWithin
+                    }
+            }
+
     it "surfaces a connection failure when there is no circuit breaker" $ do
       man <- newManager defaultManagerSettings
       req <- parseRequest "http://127.0.0.1:1/"
@@ -74,7 +129,8 @@ spec = do
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvTokenLimiter = Nothing,
-                httpEnvLogPolicy = defaultLogPolicy
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
               }
       r <- runNoLoggingT (httpCall env req)
       r `shouldSatisfy` isLeft
@@ -89,7 +145,8 @@ spec = do
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvTokenLimiter = Nothing,
-                httpEnvLogPolicy = defaultLogPolicy
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
               }
       logsRef <- newIORef Seq.empty
       let captureLogger _loc _source level _msg =
@@ -109,7 +166,8 @@ spec = do
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Just budget,
                 httpEnvTokenLimiter = Nothing,
-                httpEnvLogPolicy = defaultLogPolicy
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
               }
       _ <- runNoLoggingT (httpCall env req)
       peekHttpEnv env
@@ -143,7 +201,8 @@ spec = do
                 httpEnvCircuitBreaker = Just breaker,
                 httpEnvFailureBudget = Nothing,
                 httpEnvTokenLimiter = Nothing,
-                httpEnvLogPolicy = defaultLogPolicy
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
               }
       (r1, r2, r3) <- runNoLoggingT $ do
         a <- httpCall env req
@@ -153,7 +212,7 @@ spec = do
       r1 `shouldSatisfy` isLeft
       r2 `shouldSatisfy` isLeft
       r3 `shouldSatisfy` \case
-        Left CircuitBreakerErrorOpen -> True
+        Left HttpEnvErrorCircuitOpen -> True
         _ -> False
 
     it "counts each attempt against the breaker, so a retry budget cannot outrun the threshold" $ do
@@ -181,21 +240,23 @@ spec = do
                   httpEnvCircuitBreaker = Just breaker,
                   httpEnvFailureBudget = Nothing,
                   httpEnvTokenLimiter = Nothing,
-                  httpEnvLogPolicy = defaultLogPolicy
+                  httpEnvLogPolicy = defaultLogPolicy,
+                  httpEnvRateLimitHeaders = Nothing
                 }
         r1 <- runNoLoggingT (httpCall env req)
         context "requests the dependency was asked to serve before the breaker opened" $
           readIORef served `shouldReturn` 3
         case r1 of
           Right response -> responseStatus response `shouldBe` status503
-          Left CircuitBreakerErrorOpen -> expectationFailure "the call was attempted, so it must not report the breaker's fast-fail"
-          Left (CircuitBreakerErrorUnderlying e) -> expectationFailure (unwords ["expected the server's own 503, got", show e])
+          Left HttpEnvErrorCircuitOpen -> expectationFailure "the call was attempted, so it must not report the breaker's fast-fail"
+          Left (HttpEnvErrorFailed e) -> expectationFailure (unwords ["expected the server's own 503, got", show e])
+          Left (HttpEnvErrorRateLimited _ e) -> expectationFailure (unwords ["expected the server's own 503, got a spent quota:", show e])
 
         r2 <- runNoLoggingT (httpCall env req)
         context "requests after the breaker opened" $
           readIORef served `shouldReturn` 3
         r2 `shouldSatisfy` \case
-          Left CircuitBreakerErrorOpen -> True
+          Left HttpEnvErrorCircuitOpen -> True
           _ -> False
 
     it "waits on the token limiter before attempting the request" $ do
@@ -215,7 +276,8 @@ spec = do
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvTokenLimiter = Just limiter,
-                httpEnvLogPolicy = defaultLogPolicy
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
               }
       result <- timeout 200000 (runNoLoggingT (httpCall env req))
       result `shouldSatisfy` isNothing

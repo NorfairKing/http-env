@@ -42,7 +42,12 @@ the user agent, and the names its metrics are reported under.
   How to combine the two when telling a person is the application's to
   decide.
 - **Rate limiting.**
-  An optional token limiter per env paces requests before they are sent.
+  An optional token limiter per env paces requests before they are sent, and
+  keyed limiters pace each account at the rate the dependency reports.
+  Off by default, an env reads a spent quota in the headers convention it is
+  told to (`x-ratelimit`, `ratelimit-reset` or `ratelimit`) and returns it as
+  its own error, with how long to wait, counting it against neither the breaker
+  nor the budget.
 - **Inspectable at runtime.**
   An env reports whether its breaker is closed, probing or rejecting, and how
   much of its failure budget is spent, for Prometheus metrics, under labels

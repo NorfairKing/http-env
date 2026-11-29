@@ -20,6 +20,7 @@ module Network.HTTP.Client.OptParse
   )
 where
 
+import Autodocodec (bimapCodec, codec)
 import Control.CircuitBreaker
 import Control.CircuitBreaker.Retry (Attempts (..), defaultAttempts, limitAttempts)
 import Control.FailureBudget
@@ -37,6 +38,7 @@ import Network.HTTP.Client (Manager)
 import Network.HTTP.Client.Env (HttpEnv (..), HttpRetryPolicy (..))
 import Network.HTTP.Client.LogPolicy (LogPolicy)
 import Network.HTTP.Client.OptParse.Duration (Duration (..), parseDuration, renderDurationParseError)
+import Network.HTTP.Client.RateLimit (RateLimitHeaders, parseRateLimitHeaders, renderRateLimitHeaders)
 import OptEnvConf
 
 -- | Everything about how one dependency is called that an operator may tune.
@@ -44,7 +46,9 @@ data HttpEnvSettings = HttpEnvSettings
   { httpEnvSettingsAttemptsPerRequest :: !Attempts,
     httpEnvSettingsBackoff :: !Backoff,
     httpEnvSettingsCircuitBreaker :: !CircuitBreakerSettings,
-    httpEnvSettingsFailureBudget :: !FailureBudgetSettings
+    httpEnvSettingsFailureBudget :: !FailureBudgetSettings,
+    -- | Off unless chosen, because which headers a dependency sends is its own.
+    httpEnvSettingsRateLimitHeaders :: !(Maybe RateLimitHeaders)
   }
   deriving (Show, Eq, Generic)
 
@@ -57,7 +61,8 @@ defaultHttpEnvSettings =
     { httpEnvSettingsAttemptsPerRequest = defaultAttempts,
       httpEnvSettingsBackoff = BackoffFullJitter 1,
       httpEnvSettingsCircuitBreaker = defaultCircuitBreakerSettings,
-      httpEnvSettingsFailureBudget = defaultFailureBudgetSettings
+      httpEnvSettingsFailureBudget = defaultFailureBudgetSettings,
+      httpEnvSettingsRateLimitHeaders = Nothing
     }
 
 -- | How long to wait between the attempts of one call.
@@ -90,7 +95,8 @@ data HttpEnvOverrides = HttpEnvOverrides
     httpEnvOverridesFailureThreshold :: !(Maybe Word),
     httpEnvOverridesResetTimeout :: !(Maybe NominalDiffTime),
     httpEnvOverridesFailureBudgetFailures :: !(Maybe Word),
-    httpEnvOverridesFailureBudgetWindow :: !(Maybe NominalDiffTime)
+    httpEnvOverridesFailureBudgetWindow :: !(Maybe NominalDiffTime),
+    httpEnvOverridesRateLimitHeaders :: !(Maybe (Maybe RateLimitHeaders))
   }
   deriving (Show, Eq, Generic)
 
@@ -100,7 +106,7 @@ instance Validity HttpEnvOverrides where
 -- Equivalent: genericValidate checks only the attempts, which this checks too.
 -- Matched positionally so that a new field fails to compile here.
 validateHttpEnvOverrides :: HttpEnvOverrides -> Validation
-validateHttpEnvOverrides overrides@(HttpEnvOverrides _ backoffBase threshold resetTimeout failures window) =
+validateHttpEnvOverrides overrides@(HttpEnvOverrides _ backoffBase threshold resetTimeout failures window _) =
   mconcat
     [ genericValidate overrides,
       declare "a backoff base it sets is positive" $ all (> 0) backoffBase,
@@ -120,13 +126,14 @@ noHttpEnvOverrides =
       httpEnvOverridesFailureThreshold = Nothing,
       httpEnvOverridesResetTimeout = Nothing,
       httpEnvOverridesFailureBudgetFailures = Nothing,
-      httpEnvOverridesFailureBudgetWindow = Nothing
+      httpEnvOverridesFailureBudgetWindow = Nothing,
+      httpEnvOverridesRateLimitHeaders = Nothing
     }
 
 -- | Set every field the overrides set, and leave the others.
 applyHttpEnvOverrides :: HttpEnvOverrides -> HttpEnvSettings -> HttpEnvSettings
 -- Matched positionally so that a new field fails to compile here.
-applyHttpEnvOverrides (HttpEnvOverrides attempts backoffBase threshold resetTimeout failures window) settings =
+applyHttpEnvOverrides (HttpEnvOverrides attempts backoffBase threshold resetTimeout failures window rateLimitHeaders) settings =
   let orElse :: Maybe a -> a -> a
       orElse = flip fromMaybe
       breaker = httpEnvSettingsCircuitBreaker settings
@@ -151,7 +158,9 @@ applyHttpEnvOverrides (HttpEnvOverrides attempts backoffBase threshold resetTime
                   failures `orElse` failureBudgetSettingsFailures budget,
                 failureBudgetSettingsWindow =
                   window `orElse` failureBudgetSettingsWindow budget
-              }
+              },
+          httpEnvSettingsRateLimitHeaders =
+            rateLimitHeaders `orElse` httpEnvSettingsRateLimitHeaders settings
         }
 
 -- | What one dependency is called with: its own block wins over the global one.
@@ -163,7 +172,7 @@ resolveHttpEnvSettings global own = applyHttpEnvOverrides own global
 
 -- | Overrides that set every field to what the settings hold.
 fullHttpEnvOverrides :: HttpEnvSettings -> HttpEnvOverrides
-fullHttpEnvOverrides (HttpEnvSettings attempts backoff breaker budget) =
+fullHttpEnvOverrides (HttpEnvSettings attempts backoff breaker budget rateLimitHeaders) =
   HttpEnvOverrides
     { httpEnvOverridesAttemptsPerRequest = Just attempts,
       httpEnvOverridesBackoffBase = case backoff of
@@ -171,7 +180,8 @@ fullHttpEnvOverrides (HttpEnvSettings attempts backoff breaker budget) =
       httpEnvOverridesFailureThreshold = Just (circuitBreakerSettingsFailureThreshold breaker),
       httpEnvOverridesResetTimeout = Just (circuitBreakerSettingsResetTimeout breaker),
       httpEnvOverridesFailureBudgetFailures = Just (failureBudgetSettingsFailures budget),
-      httpEnvOverridesFailureBudgetWindow = Just (failureBudgetSettingsWindow budget)
+      httpEnvOverridesFailureBudgetWindow = Just (failureBudgetSettingsWindow budget),
+      httpEnvOverridesRateLimitHeaders = Just rateLimitHeaders
     }
 
 -- | The global settings, every field defaulting to 'defaultHttpEnvSettings'.
@@ -182,7 +192,7 @@ instance HasParser HttpEnvSettings where
 
 -- | A dependency's block, defaulting to the application's choice for it.
 httpEnvOverridesParser :: HttpEnvOverrides -> Parser HttpEnvOverrides
-httpEnvOverridesParser (HttpEnvOverrides attempts backoffBase threshold resetTimeout failures window) =
+httpEnvOverridesParser (HttpEnvOverrides attempts backoffBase threshold resetTimeout failures window rateLimitHeaders) =
   -- Checked after reading rather than in the reader, so that the check also
   -- holds for a configuration file, which a reader is never given.
   let field :: (Show a) => Maybe a -> (a -> Either HttpEnvOverridesError b) -> [Builder a] -> Parser (Maybe b)
@@ -242,6 +252,35 @@ httpEnvOverridesParser (HttpEnvOverrides attempts backoffBase threshold resetTim
           HttpEnvOverridesErrorWindowNotPositive
           "How long a failed request counts towards the failure budget"
           "failure-budget-window"
+        <*> rateLimitHeadersField rateLimitHeaders
+
+-- | @rate-limit-headers@: @none@ or one of 'renderRateLimitHeaders'.
+rateLimitHeadersField :: Maybe (Maybe RateLimitHeaders) -> Parser (Maybe (Maybe RateLimitHeaders))
+rateLimitHeadersField mDefault =
+  let parseChoice :: String -> Either HttpEnvOverridesError (Maybe RateLimitHeaders)
+      parseChoice s =
+        maybe (Left (HttpEnvOverridesErrorUnknownRateLimitHeaders s)) Right (parseRateLimitHeadersChoice s)
+      builders :: [Builder (Maybe RateLimitHeaders)]
+      builders =
+        [ help "Headers the dependency reports a spent quota in: none, x-ratelimit, ratelimit-reset or ratelimit",
+          reader (eitherReader (first renderHttpEnvOverridesError . parseChoice)),
+          option,
+          long "rate-limit-headers",
+          env "RATE_LIMIT_HEADERS",
+          confWith "rate-limit-headers" (bimapCodec (first renderHttpEnvOverridesError . parseChoice) renderRateLimitHeadersChoice codec),
+          metavar "HEADERS"
+        ]
+   in case mDefault of
+        Nothing -> optional (setting builders)
+        Just d -> Just <$> setting (builders ++ [valueWithShown renderRateLimitHeadersChoice d])
+
+parseRateLimitHeadersChoice :: String -> Maybe (Maybe RateLimitHeaders)
+parseRateLimitHeadersChoice = \case
+  "none" -> Just Nothing
+  s -> Just <$> parseRateLimitHeaders s
+
+renderRateLimitHeadersChoice :: Maybe RateLimitHeaders -> String
+renderRateLimitHeadersChoice = maybe "none" renderRateLimitHeaders
 
 -- | A value an operator gave that no dependency can be called with.
 data HttpEnvOverridesError
@@ -251,6 +290,7 @@ data HttpEnvOverridesError
   | HttpEnvOverridesErrorResetTimeoutNotPositive
   | HttpEnvOverridesErrorNoFailures
   | HttpEnvOverridesErrorWindowNotPositive
+  | HttpEnvOverridesErrorUnknownRateLimitHeaders !String
 
 renderHttpEnvOverridesError :: HttpEnvOverridesError -> String
 renderHttpEnvOverridesError = \case
@@ -260,6 +300,7 @@ renderHttpEnvOverridesError = \case
   HttpEnvOverridesErrorResetTimeoutNotPositive -> "the circuit-breaker reset timeout must be positive"
   HttpEnvOverridesErrorNoFailures -> "the failure budget must allow at least one failure"
   HttpEnvOverridesErrorWindowNotPositive -> "the failure budget window must be positive"
+  HttpEnvOverridesErrorUnknownRateLimitHeaders s -> unwords ["unknown rate-limit headers:", show s]
 
 -- | A live 'HttpEnv' with a fresh circuit breaker and failure budget.
 newHttpEnv :: (MonadLoggerIO m) => Text -> HttpEnvSettings -> LogPolicy -> Manager -> m HttpEnv
@@ -277,5 +318,6 @@ newHttpEnv envName settings logPolicy manager = do
         httpEnvCircuitBreaker = Just breaker,
         httpEnvFailureBudget = Just budget,
         httpEnvTokenLimiter = Nothing,
-        httpEnvLogPolicy = logPolicy
+        httpEnvLogPolicy = logPolicy,
+        httpEnvRateLimitHeaders = httpEnvSettingsRateLimitHeaders settings
       }

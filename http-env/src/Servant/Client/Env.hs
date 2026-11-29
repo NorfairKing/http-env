@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 
 -- | The servant analogue of 'Network.HTTP.Client.Env'.
@@ -8,6 +9,7 @@ module Servant.Client.Env
     peekClientEnv,
     callClient,
     callStreamingClient,
+    clientErrorRateLimitWait,
   )
 where
 
@@ -19,8 +21,12 @@ import Control.Monad (forM_)
 import Control.Monad.IO.Class
 import Control.Monad.Logger.CallStack
 import Control.Retry (RetryPolicyM)
-import Network.HTTP.Client.Env (HttpEnv (..), HttpEnvReport (..), HttpRetryPolicy (..))
+import Data.Foldable (toList)
+import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
+import Network.HTTP.Client.Env (HttpEnv (..), HttpEnvError, HttpEnvReport (..), HttpRetryPolicy (..), httpEnvError)
 import Network.HTTP.Client.LogPolicy (LogPolicy)
+import Network.HTTP.Client.RateLimit (RateLimitHeaders, isRateLimited, rateLimitWait)
+import qualified Network.HTTP.Types as HTTP (statusCode)
 import qualified Servant.Client as Servant
 import Servant.Client.Retry
   ( runClientMWithRetries,
@@ -40,7 +46,9 @@ data ClientEnv = ClientEnv
     clientEnvTokenLimiter :: !(Maybe TokenLimiter),
     -- | The log level of a call's final error.
     clientEnvErrorLogLevel :: !(Servant.ClientError -> LogLevel),
-    clientEnvLogPolicy :: !LogPolicy
+    clientEnvLogPolicy :: !LogPolicy,
+    -- | How the dependency says a quota is spent, if it does.
+    clientEnvRateLimitHeaders :: !(Maybe RateLimitHeaders)
   }
 
 -- | A 'ClientEnv' for a base URL, sharing every layer of the given 'HttpEnv'.
@@ -54,7 +62,8 @@ servantClientEnv httpEnv baseUrl errorLogLevel =
           clientEnvFailureBudget = httpEnvFailureBudget httpEnv,
           clientEnvTokenLimiter = httpEnvTokenLimiter httpEnv,
           clientEnvErrorLogLevel = errorLogLevel,
-          clientEnvLogPolicy = httpEnvLogPolicy httpEnv
+          clientEnvLogPolicy = httpEnvLogPolicy httpEnv,
+          clientEnvRateLimitHeaders = httpEnvRateLimitHeaders httpEnv
         }
 
 -- | Run a one-shot servant request through the env's layers.
@@ -62,22 +71,44 @@ callClient ::
   (MonadIO m, MonadLogger m) =>
   ClientEnv ->
   Servant.ClientM a ->
-  m (Either (CircuitBreakerError Servant.ClientError) a)
+  m (Either (HttpEnvError Servant.ClientError) a)
 callClient env func = do
   forM_ (clientEnvTokenLimiter env) $ \limiter -> liftIO (waitDebit limiter 1)
   let ClientRetryPolicy policy = clientEnvRetryPolicy env
-  runClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
+  result <- runClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
+  classifyCallError env result
 
 -- | Streaming counterpart of 'callClient'.
 callStreamingClient ::
   (MonadIO m, MonadLogger m, NFData a) =>
   ClientEnv ->
   Streaming.ClientM a ->
-  m (Either (CircuitBreakerError Servant.ClientError) a)
+  m (Either (HttpEnvError Servant.ClientError) a)
 callStreamingClient env func = do
   forM_ (clientEnvTokenLimiter env) $ \limiter -> liftIO (waitDebit limiter 1)
   let ClientRetryPolicy policy = clientEnvRetryPolicy env
-  runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
+  result <- runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
+  classifyCallError env result
+
+-- | Tell a spent quota apart from any other failure of a call.
+classifyCallError :: (MonadIO m) => ClientEnv -> Either (CircuitBreakerError Servant.ClientError) a -> m (Either (HttpEnvError Servant.ClientError) a)
+classifyCallError env result = do
+  now <- liftIO getCurrentTime
+  pure $ case result of
+    Left err -> Left (httpEnvError (fmap clientErrorRateLimitWait (clientEnvRateLimitHeaders env)) now err)
+    Right a -> Right a
+
+-- | The wait, if this error is a refusal for a spent quota.
+clientErrorRateLimitWait :: RateLimitHeaders -> UTCTime -> Servant.ClientError -> Maybe NominalDiffTime
+clientErrorRateLimitWait convention now = \case
+  Servant.FailureResponse _ response
+    | isRateLimited convention (HTTP.statusCode (Servant.responseStatusCode response)) (toList (Servant.responseHeaders response)) ->
+        Just $ rateLimitWait convention now (toList (Servant.responseHeaders response))
+  Servant.FailureResponse _ _ -> Nothing
+  Servant.DecodeFailure _ _ -> Nothing
+  Servant.UnsupportedContentType _ _ -> Nothing
+  Servant.InvalidContentTypeHeader _ -> Nothing
+  Servant.ConnectionError _ -> Nothing
 
 -- | As 'Network.HTTP.Client.Env.peekHttpEnv'.
 peekClientEnv :: (MonadIO m) => ClientEnv -> m HttpEnvReport

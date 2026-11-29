@@ -7,6 +7,7 @@ import Control.FailureBudget.Gen ()
 import Data.GenValidity
 import Data.GenValidity.Time ()
 import Network.HTTP.Client.OptParse
+import Network.HTTP.Client.RateLimit.Gen ()
 import Test.QuickCheck (oneof, suchThat)
 
 instance GenValid Backoff where
@@ -25,6 +26,7 @@ instance GenValid HttpEnvOverrides where
       <*> optionalOf positiveDuration
       <*> optionalOf (genValid `suchThat` (>= 1))
       <*> optionalOf positiveDuration
+      <*> genValid
     where
       optionalOf g = oneof [pure Nothing, Just <$> g]
       positiveDuration = (abs <$> genValid) `suchThat` (> 0)

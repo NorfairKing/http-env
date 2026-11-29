@@ -16,10 +16,12 @@ import qualified Data.Aeson.KeyMap as KeyMap
 import Data.List (isInfixOf)
 import qualified Data.Set as Set
 import Network.HTTP.Client (HttpException (..), HttpExceptionContent (..), defaultManagerSettings, newManager, parseUrlThrow, responseHeaders)
-import Network.HTTP.Client.Env (HttpEnv (..), HttpEnvReport (..), HttpRetryPolicy (..), httpCall, peekHttpEnv)
+import Network.HTTP.Client.Env (HttpEnv (..), HttpEnvError (..), HttpEnvReport (..), HttpRetryPolicy (..), httpCall, peekHttpEnv)
 import Network.HTTP.Client.LogPolicy (LogPolicy (..), defaultHeadersToLog, defaultLogPolicy)
 import Network.HTTP.Client.OptParse
 import Network.HTTP.Client.OptParse.Gen ()
+import Network.HTTP.Client.RateLimit (RateLimitHeaders (..))
+import Network.HTTP.Client.RateLimit.Gen ()
 import Network.HTTP.Types (status404, status504)
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
@@ -35,6 +37,7 @@ spec :: Spec
 spec = do
   describe "GenValid" $ do
     genValidSpec @Backoff
+    genValidSpec @RateLimitHeaders
     genValidSpec @HttpEnvSettings
     genValidSpec @HttpEnvOverrides
 
@@ -59,7 +62,8 @@ spec = do
           ("circuit-breaker-failure-threshold", JSON.Number 9),
           ("circuit-breaker-reset-timeout", JSON.String "0.5s"),
           ("failure-budget-failures", JSON.Number 3),
-          ("failure-budget-window", JSON.String "10m")
+          ("failure-budget-window", JSON.String "10m"),
+          ("rate-limit-headers", JSON.String "x-ratelimit")
         ]
         `shouldReturn` HttpEnvOverrides
           { httpEnvOverridesAttemptsPerRequest = Just (Attempts 7),
@@ -67,7 +71,8 @@ spec = do
             httpEnvOverridesFailureThreshold = Just 9,
             httpEnvOverridesResetTimeout = Just 0.5,
             httpEnvOverridesFailureBudgetFailures = Just 3,
-            httpEnvOverridesFailureBudgetWindow = Just 600
+            httpEnvOverridesFailureBudgetWindow = Just 600,
+            httpEnvOverridesRateLimitHeaders = Just (Just RateLimitHeadersXRateLimit)
           }
     let refuses :: KeyMap.Key -> JSON.Value -> String -> Spec
         refuses key value reason =
@@ -80,6 +85,10 @@ spec = do
     refuses "circuit-breaker-reset-timeout" (JSON.String "0s") "the circuit-breaker reset timeout must be positive"
     refuses "failure-budget-failures" (JSON.Number 0) "the failure budget must allow at least one failure"
     refuses "failure-budget-window" (JSON.String "0s") "the failure budget window must be positive"
+    refuses "rate-limit-headers" (JSON.String "github") "unknown rate-limit headers: \\\"github\\\""
+    it "reads none as no rate-limit headers" $
+      parseFromConf [("rate-limit-headers", JSON.String "none")]
+        `shouldReturn` noHttpEnvOverrides {httpEnvOverridesRateLimitHeaders = Just Nothing}
     it "accepts one for every count" $
       parseFromConf
         [ ("attempts-per-request", JSON.Number 1),
@@ -106,7 +115,8 @@ spec = do
               httpEnvOverridesFailureThreshold = Just 9,
               httpEnvOverridesResetTimeout = Just 0.5,
               httpEnvOverridesFailureBudgetFailures = Just 3,
-              httpEnvOverridesFailureBudgetWindow = Just 600
+              httpEnvOverridesFailureBudgetWindow = Just 600,
+              httpEnvOverridesRateLimitHeaders = Just (Just RateLimitHeadersRateLimitReset)
             }
           settings
           `shouldBe` HttpEnvSettings
@@ -121,7 +131,8 @@ spec = do
                 FailureBudgetSettings
                   { failureBudgetSettingsFailures = 3,
                     failureBudgetSettingsWindow = 600
-                  }
+                  },
+              httpEnvSettingsRateLimitHeaders = Just RateLimitHeadersRateLimitReset
             }
     it "produces valid settings from valid ones" $
       forAllValid $ \overrides ->
@@ -163,7 +174,8 @@ spec = do
     let chosen =
           noHttpEnvOverrides
             { httpEnvOverridesAttemptsPerRequest = Just (Attempts 2),
-              httpEnvOverridesBackoffBase = Just 0.1
+              httpEnvOverridesBackoffBase = Just 0.1,
+              httpEnvOverridesRateLimitHeaders = Just (Just RateLimitHeadersXRateLimit)
             }
     let parseResultFromConf conf = runParserOn allCapabilities Nothing (httpEnvOverridesParser chosen) (parseArgs []) EnvMap.empty (Just (KeyMap.fromList conf))
     let parseFromConf :: [(KeyMap.Key, JSON.Value)] -> IO HttpEnvOverrides
@@ -197,7 +209,8 @@ spec = do
             httpEnvOverridesFailureThreshold = Just 1,
             httpEnvOverridesResetTimeout = Just 0.000000000001,
             httpEnvOverridesFailureBudgetFailures = Just 1,
-            httpEnvOverridesFailureBudgetWindow = Just 0.000000000001
+            httpEnvOverridesFailureBudgetWindow = Just 0.000000000001,
+            httpEnvOverridesRateLimitHeaders = Just Nothing
           }
     it "refuses a backoff base of zero" $
       shouldBeInvalid noHttpEnvOverrides {httpEnvOverridesBackoffBase = Just 0}
@@ -233,6 +246,13 @@ spec = do
           }
 
   describe "newHttpEnv" $ do
+    it "reads the rate-limit headers the settings choose" $ do
+      man <- newManager defaultManagerSettings
+      env <-
+        runNoLoggingT $
+          newHttpEnv "test" fastSettings {httpEnvSettingsRateLimitHeaders = Just RateLimitHeadersStructured} defaultLogPolicy man
+      httpEnvRateLimitHeaders env `shouldBe` Just RateLimitHeadersStructured
+
     it "guards the env with a breaker of the given name" $ do
       man <- newManager defaultManagerSettings
       env <-
@@ -297,6 +317,6 @@ spec = do
         request <- parseUrlThrow (concat ["http://127.0.0.1:", show port, "/"])
         result <- runNoLoggingT (httpCall env request)
         case result of
-          Left (CircuitBreakerErrorUnderlying (HttpExceptionRequest _ (StatusCodeException response _))) ->
+          Left (HttpEnvErrorFailed (HttpExceptionRequest _ (StatusCodeException response _))) ->
             lookup "X-Kept" (responseHeaders response) `shouldBe` Just "1"
           _ -> expectationFailure "expected the server's own 404"

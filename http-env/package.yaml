@@ -35,6 +35,8 @@ library:
   source-dirs: src
   dependencies:
   - bytestring
+  - hashable
+  - stm-containers
   - containers
   - autodocodec
   - deepseq

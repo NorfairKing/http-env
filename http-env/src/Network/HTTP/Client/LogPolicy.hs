@@ -79,7 +79,8 @@ defaultHeadersToRedact =
       hProxyAuthorization
     ]
 
--- | The standard headers that carry no credential.
+-- | The standard headers that carry no credential, and the quota headers
+-- 'Network.HTTP.Client.RateLimit' reads, which a scrubbed failure must keep.
 defaultHeadersToLog :: Set HeaderName
 defaultHeadersToLog =
   Set.fromList
@@ -138,7 +139,17 @@ defaultHeadersToLog =
       "X-Forwarded-For",
       "X-Forwarded-Proto",
       "X-Forwarded-Host",
-      "X-Forwarded-Server"
+      "X-Forwarded-Server",
+      "X-RateLimit-Limit",
+      "X-RateLimit-Remaining",
+      "X-RateLimit-Reset",
+      "X-RateLimit-Resource",
+      "X-RateLimit-Used",
+      "RateLimit",
+      "RateLimit-Limit",
+      "RateLimit-Policy",
+      "RateLimit-Remaining",
+      "RateLimit-Reset"
     ]
 
 -- | The OAuth2 query parameters that carry a credential (RFC 6749).

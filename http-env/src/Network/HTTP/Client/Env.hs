@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 
 -- | The manager and the layers every outgoing HTTP call goes through.
@@ -6,6 +7,8 @@ module Network.HTTP.Client.Env
     HttpRetryPolicy (..),
     httpEnvResetTimeout,
     httpCall,
+    HttpEnvError (..),
+    httpEnvError,
     HttpEnvReport (..),
     peekHttpEnv,
   )
@@ -19,9 +22,10 @@ import Control.Monad.IO.Class
 import Control.Monad.Logger.CallStack
 import Control.Retry (RetryPolicyM)
 import qualified Data.ByteString.Lazy as LB
-import Data.Time (NominalDiffTime)
+import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
 import Network.HTTP.Client (HttpException, Manager, Request, Response)
 import Network.HTTP.Client.LogPolicy (LogPolicy)
+import Network.HTTP.Client.RateLimit (RateLimitHeaders, httpExceptionRateLimitWait)
 import Network.HTTP.Client.Retry (httpLbsWithRetry)
 import UnliftIO
 
@@ -36,7 +40,9 @@ data HttpEnv = HttpEnv
     httpEnvCircuitBreaker :: !(Maybe CircuitBreakerEnv),
     httpEnvFailureBudget :: !(Maybe FailureBudgetEnv),
     httpEnvTokenLimiter :: !(Maybe TokenLimiter),
-    httpEnvLogPolicy :: !LogPolicy
+    httpEnvLogPolicy :: !LogPolicy,
+    -- | How the dependency says a quota is spent, if it does.
+    httpEnvRateLimitHeaders :: !(Maybe RateLimitHeaders)
   }
 
 -- | The reset timeout of this env's breaker, or the default without one.
@@ -48,16 +54,40 @@ httpEnvResetTimeout =
     . httpEnvCircuitBreaker
 
 -- | Perform an HTTP request through the env's layers and read the whole body.
+-- A spent quota is read from the exception a refusal throws, as with
+-- 'Network.HTTP.Client.parseUrlThrow'.
 -- The token limiter is debited once per call, not per attempt.
 httpCall ::
   (MonadLogger m, MonadUnliftIO m) =>
   HttpEnv ->
   Request ->
-  m (Either (CircuitBreakerError HttpException) (Response LB.ByteString))
+  m (Either (HttpEnvError HttpException) (Response LB.ByteString))
 httpCall env request = do
   forM_ (httpEnvTokenLimiter env) $ \limiter -> liftIO $ waitDebit limiter 1
   let policy = case httpEnvRetryPolicy env of HttpRetryPolicy p -> p
-  httpLbsWithRetry (httpEnvLogPolicy env) (httpEnvCircuitBreaker env) (httpEnvFailureBudget env) policy request (httpEnvManager env)
+  result <- httpLbsWithRetry (httpEnvLogPolicy env) (httpEnvCircuitBreaker env) (httpEnvFailureBudget env) policy request (httpEnvManager env)
+  now <- liftIO getCurrentTime
+  pure $ case result of
+    Left err -> Left (httpEnvError (fmap httpExceptionRateLimitWait (httpEnvRateLimitHeaders env)) now err)
+    Right response -> Right response
+
+-- | How a call through an env failed.
+data HttpEnvError e
+  = -- | The breaker is open, so nothing was sent.
+    HttpEnvErrorCircuitOpen
+  | -- | The dependency said a quota is spent; try again after the wait.
+    HttpEnvErrorRateLimited !NominalDiffTime !e
+  | HttpEnvErrorFailed !e
+  deriving (Show, Eq)
+
+-- | Tell a spent quota apart from any other failure, given how to read one.
+httpEnvError :: Maybe (UTCTime -> e -> Maybe NominalDiffTime) -> UTCTime -> CircuitBreakerError e -> HttpEnvError e
+httpEnvError mRateLimitWait now = \case
+  CircuitBreakerErrorOpen -> HttpEnvErrorCircuitOpen
+  CircuitBreakerErrorUnderlying e ->
+    case mRateLimitWait >>= \rateLimitWait -> rateLimitWait now e of
+      Just quotaWait -> HttpEnvErrorRateLimited quotaWait e
+      Nothing -> HttpEnvErrorFailed e
 
 -- | What an env's breaker and failure budget say, 'Nothing' for an absent one.
 data HttpEnvReport = HttpEnvReport

@@ -152,7 +152,17 @@ spec = do
             "X-Forwarded-Proto",
             "X-Forwarded-Server",
             "X-Real-IP",
-            "X-Request-ID"
+            "X-Request-ID",
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-RateLimit-Reset",
+            "X-RateLimit-Resource",
+            "X-RateLimit-Used",
+            "RateLimit",
+            "RateLimit-Limit",
+            "RateLimit-Policy",
+            "RateLimit-Remaining",
+            "RateLimit-Reset"
           ]
 
   describe "defaultParamsToLog" $

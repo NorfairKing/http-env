@@ -1,4 +1,4 @@
-[36mUsage: [m[33mexample[m [36m[[m[37m--attempts-per-request[m [33mCOUNT[m[36m][m [36m[[m[37m--backoff-base[m [33mDURATION[m[36m][m [36m[[m[37m--circuit-breaker-failure-threshold[m [33mCOUNT[m[36m][m [36m[[m[37m--circuit-breaker-reset-timeout[m [33mDURATION[m[36m][m [36m[[m[37m--failure-budget-failures[m [33mCOUNT[m[36m][m [36m[[m[37m--failure-budget-window[m [33mDURATION[m[36m][m
+[36mUsage: [m[33mexample[m [36m[[m[37m--attempts-per-request[m [33mCOUNT[m[36m][m [36m[[m[37m--backoff-base[m [33mDURATION[m[36m][m [36m[[m[37m--circuit-breaker-failure-threshold[m [33mCOUNT[m[36m][m [36m[[m[37m--circuit-breaker-reset-timeout[m [33mDURATION[m[36m][m [36m[[m[37m--failure-budget-failures[m [33mCOUNT[m[36m][m [36m[[m[37m--failure-budget-window[m [33mDURATION[m[36m][m [36m[[m[37m--rate-limit-headers[m [33mHEADERS[m[36m][m
 
 [36mAll settings[m:
   [34mShow this help text[m
@@ -64,23 +64,33 @@
       ]
   default: [33m3600s[m
 
+  [34mHeaders the dependency reports a spent quota in: none, x-ratelimit, ratelimit-reset or ratelimit[m
+  option: [37m--rate-limit-headers[m [33mHEADERS[m
+  env: [37mRATE_LIMIT_HEADERS[m [33mHEADERS[m
+  config:
+    [37mrate-limit-headers[m: # [32mor null[m
+      [33m<string>[m
+  default: [33mnone[m
+
 [36mOptions[m:
-  [37m-h[m[36m|[m[37m--help[m                           [34mShow this help text[m                                                                
-  [37m--version[m                           [34mOutput version information[m                                                         
-  [37m--attempts-per-request[m              [34mRequests per call, retries included[m                                  default: [33m4[m    
-  [37m--backoff-base[m                      [34mBase delay of the backoff between attempts[m                           default: [33m1s[m   
-  [37m--circuit-breaker-failure-threshold[m [34mConsecutive failed requests that open the circuit breaker[m            default: [33m5[m    
-  [37m--circuit-breaker-reset-timeout[m     [34mHow long the circuit breaker stays open before a probe[m               default: [33m30s[m  
-  [37m--failure-budget-failures[m           [34mFailed requests within the window that report a dependency as unwell[m default: [33m5[m    
-  [37m--failure-budget-window[m             [34mHow long a failed request counts towards the failure budget[m          default: [33m3600s[m
+  [37m-h[m[36m|[m[37m--help[m                           [34mShow this help text[m                                                                                            
+  [37m--version[m                           [34mOutput version information[m                                                                                     
+  [37m--attempts-per-request[m              [34mRequests per call, retries included[m                                                              default: [33m4[m    
+  [37m--backoff-base[m                      [34mBase delay of the backoff between attempts[m                                                       default: [33m1s[m   
+  [37m--circuit-breaker-failure-threshold[m [34mConsecutive failed requests that open the circuit breaker[m                                        default: [33m5[m    
+  [37m--circuit-breaker-reset-timeout[m     [34mHow long the circuit breaker stays open before a probe[m                                           default: [33m30s[m  
+  [37m--failure-budget-failures[m           [34mFailed requests within the window that report a dependency as unwell[m                             default: [33m5[m    
+  [37m--failure-budget-window[m             [34mHow long a failed request counts towards the failure budget[m                                      default: [33m3600s[m
+  [37m--rate-limit-headers[m                [34mHeaders the dependency reports a spent quota in: none, x-ratelimit, ratelimit-reset or ratelimit[m default: [33mnone[m 
 
 [36mEnvironment Variables[m:
-  [37mATTEMPTS_PER_REQUEST[m [33mCOUNT[m                [34mRequests per call, retries included[m                                    default: [33m4[m    
-  [37mBACKOFF_BASE[m [33mDURATION[m                     [34mBase delay of the backoff between attempts[m                             default: [33m1s[m   
-  [37mCIRCUIT_BREAKER_FAILURE_THRESHOLD[m [33mCOUNT[m   [34mConsecutive failed requests that open the circuit breaker[m              default: [33m5[m    
-  [37mCIRCUIT_BREAKER_RESET_TIMEOUT[m [33mDURATION[m    [34mHow long the circuit breaker stays open before a probe[m                 default: [33m30s[m  
-  [37mFAILURE_BUDGET_FAILURES[m [33mCOUNT[m             [34mFailed requests within the window that report a dependency as unwell[m   default: [33m5[m    
-  [37mFAILURE_BUDGET_WINDOW[m [33mDURATION[m            [34mHow long a failed request counts towards the failure budget[m            default: [33m3600s[m
+  [37mATTEMPTS_PER_REQUEST[m [33mCOUNT[m                [34mRequests per call, retries included[m                                                                default: [33m4[m    
+  [37mBACKOFF_BASE[m [33mDURATION[m                     [34mBase delay of the backoff between attempts[m                                                         default: [33m1s[m   
+  [37mCIRCUIT_BREAKER_FAILURE_THRESHOLD[m [33mCOUNT[m   [34mConsecutive failed requests that open the circuit breaker[m                                          default: [33m5[m    
+  [37mCIRCUIT_BREAKER_RESET_TIMEOUT[m [33mDURATION[m    [34mHow long the circuit breaker stays open before a probe[m                                             default: [33m30s[m  
+  [37mFAILURE_BUDGET_FAILURES[m [33mCOUNT[m             [34mFailed requests within the window that report a dependency as unwell[m                               default: [33m5[m    
+  [37mFAILURE_BUDGET_WINDOW[m [33mDURATION[m            [34mHow long a failed request counts towards the failure budget[m                                        default: [33m3600s[m
+  [37mRATE_LIMIT_HEADERS[m [33mHEADERS[m                [34mHeaders the dependency reports a spent quota in: none, x-ratelimit, ratelimit-reset or ratelimit[m   default: [33mnone[m 
 
 [36mConfiguration Values[m:
   [34mRequests per call, retries included[m
@@ -122,4 +132,9 @@
     , [33m<string>[m
     , [33m<integer>[m # [32m64 bit signed integer[m
     ]
+  [34mHeaders the dependency reports a spent quota in: none, x-ratelimit, ratelimit-reset or ratelimit[m
+  default: [33mnone[m
+  [37mrate-limit-headers[m:
+    # [32mor null[m
+    [33m<string>[m
 

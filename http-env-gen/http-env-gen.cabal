@@ -31,6 +31,7 @@ library
       Control.CircuitBreaker.Gen
       Control.FailureBudget.Gen
       Network.HTTP.Client.OptParse.Gen
+      Network.HTTP.Client.RateLimit.Gen
   other-modules:
       Paths_http_env_gen
   hs-source-dirs:
@@ -59,6 +60,8 @@ test-suite http-env-test
       Network.HTTP.Client.MetricsSpec
       Network.HTTP.Client.OptParse.DurationSpec
       Network.HTTP.Client.OptParseSpec
+      Network.HTTP.Client.PacingSpec
+      Network.HTTP.Client.RateLimitSpec
       Network.HTTP.Client.RetrySpec
       Servant.Client.EnvSpec
       Servant.Client.RetrySpec
