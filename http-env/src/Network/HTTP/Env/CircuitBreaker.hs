@@ -1,7 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | A circuit breaker guarding one dependency.
@@ -54,7 +53,7 @@ import Data.Validity.Time ()
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Generics (Generic)
-import Network.HTTP.Env.Numeric (nanosToNominalDiffTime, nominalDiffTimeToDouble)
+import Network.HTTP.Env.Numeric (nanosToNominalDiffTime, nominalDiffTimeToNanos)
 import UnliftIO
 
 -- | When a breaker opens and when it probes again.
@@ -151,9 +150,10 @@ decide limits now = \case
     | expired openedAt -> (DecisionAllow, CircuitStateHalfOpen now)
     | otherwise -> (DecisionReject, CircuitStateOpen openedAt)
   where
-    -- Added rather than subtracted, because a concurrent caller can stamp 't'
-    -- after this one read 'now', and an unsigned difference would wrap.
-    expired t = now >= t + resetNanos
+    -- Compared as integers, because a concurrent caller can stamp 't' after
+    -- this one read 'now', so an unsigned difference would wrap, and adding
+    -- the timeout to 't' instead could overflow.
+    expired t = toInteger now - toInteger t >= toInteger resetNanos
     resetNanos = circuitBreakerLimitsResetTimeoutNanos limits
 
 -- | Fold the outcome of an admitted call into the state.
@@ -193,7 +193,7 @@ circuitBreakerLimits :: CircuitBreakerSettings -> CircuitBreakerLimits
 circuitBreakerLimits settings =
   -- Floored at 1 ns: a sub-nanosecond timeout would round to 0 and re-admit a
   -- just-stamped half-open, breaking the single-probe guarantee.
-  let resetTimeoutNanos = max 1 (round (nominalDiffTimeToDouble (circuitBreakerSettingsResetTimeout settings) * 1_000_000_000))
+  let resetTimeoutNanos = max 1 (nominalDiffTimeToNanos (circuitBreakerSettingsResetTimeout settings))
    in CircuitBreakerLimits
         { circuitBreakerLimitsFailureThreshold = circuitBreakerSettingsFailureThreshold settings,
           circuitBreakerLimitsResetTimeoutNanos = resetTimeoutNanos

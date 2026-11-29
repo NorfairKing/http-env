@@ -202,15 +202,15 @@ spec = do
         [() | (_, _, LevelError, _) <- logs] `shouldBe` []
         [() | (_, _, LevelWarn, _) <- logs] `shouldNotBe` []
 
-    it "logs a failed attempt that is not a fault, scrubbed" $
+    it "logs a failure that is not a fault once, scrubbed" $
       withServer status404 $ \_ clientEnv -> do
         (result, logs) <-
           runWriterLoggingT $
             runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 0) numberClient clientEnv
         case result of
           Left (CircuitBreakerErrorUnderlying scrubbed) ->
-            [TE.decodeUtf8Lenient (fromLogStr msg) | (_, _, LevelWarn, msg) <- logs]
-              `shouldBe` [Text.pack (unlines [unwords ["Servant request failed:", "(attempt 1)", ppShow scrubbed]])]
+            [TE.decodeUtf8Lenient (fromLogStr msg) | (_, _, _, msg) <- logs]
+              `shouldBe` [Text.pack (unwords ["Servant request failed:", ppShow scrubbed])]
           _ -> expectationFailure "expected the server's own 404"
 
     it "still retries a retryable error regardless of its assigned level" $

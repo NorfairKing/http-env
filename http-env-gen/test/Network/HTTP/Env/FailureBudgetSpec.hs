@@ -29,10 +29,10 @@ spec = do
   describe "defaultFailureBudgetSettings" $ do
     it "is valid" $
       shouldBeValid defaultFailureBudgetSettings
-    it "allows five failures an hour" $
+    it "allows ten failures an hour" $
       defaultFailureBudgetSettings
         `shouldBe` FailureBudgetSettings
-          { failureBudgetSettingsFailures = 5,
+          { failureBudgetSettingsFailures = 10,
             failureBudgetSettingsWindow = 3_600
           }
 

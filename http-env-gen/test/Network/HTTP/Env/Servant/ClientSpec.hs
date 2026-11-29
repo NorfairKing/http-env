@@ -5,10 +5,7 @@
 
 module Network.HTTP.Env.Servant.ClientSpec (spec) where
 
-import Control.Concurrent.TokenLimiter.Concurrent
-  ( TokenLimitConfig (..),
-    makeTokenLimiter,
-  )
+import Control.Monad (replicateM_)
 import Control.Monad.Logger.CallStack (LogLevel (..), runNoLoggingT, runWriterLoggingT)
 import Control.Retry (limitRetries)
 import Data.Foldable (toList)
@@ -26,6 +23,7 @@ import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient
 import Network.HTTP.Env.LogPolicy
+import Network.HTTP.Env.Pacing (newRequestLimiter)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..), rateLimitMinimumWait)
 import Network.HTTP.Env.Servant.Client
 import Network.HTTP.Types (Header, Status, status200, status403, status404, status429, status503)
@@ -92,7 +90,7 @@ spec = do
               httpEnvRetryPolicy = HttpRetryPolicy (limitRetries retries),
               httpEnvCircuitBreaker = Just breaker,
               httpEnvFailureBudget = Just budget,
-              httpEnvTokenLimiter = Nothing,
+              httpEnvRequestLimiter = Nothing,
               httpEnvLogPolicy = apiKeyPolicy,
               httpEnvRateLimitHeaders = Nothing
             }
@@ -178,18 +176,12 @@ spec = do
     it "waits on the http env's token limiter" $
       withServer status200 $ \served baseUrl -> do
         httpEnv <- newEnv 5 0
-        limiter <-
-          makeTokenLimiter
-            TokenLimitConfig
-              { tokenLimitConfigInitialTokens = 1,
-                tokenLimitConfigMaxTokens = 1,
-                tokenLimitConfigTokensPerSecond = 0
-              }
-        let clientEnv = servantClientEnv httpEnv {httpEnvTokenLimiter = Just limiter} baseUrl (const LevelError)
-        runNoLoggingT (callClient clientEnv numberClient) `shouldReturn` Right 1
+        limiter <- newRequestLimiter 1
+        let clientEnv = servantClientEnv (withRequestLimiter limiter httpEnv) baseUrl (const LevelError)
+        replicateM_ 50 (runNoLoggingT (callClient clientEnv numberClient) `shouldReturn` Right 1)
         result <- timeout 200000 (runNoLoggingT (callClient clientEnv numberClient))
         isNothing result `shouldBe` True
-        readIORef served `shouldReturn` 1
+        readIORef served `shouldReturn` 50
 
   describe "clientErrorRateLimitWait" $ do
     let answering :: Status -> [Header] -> RateLimitHeaders -> IO (Either (HttpEnvError ClientError) Int)
@@ -274,15 +266,9 @@ spec = do
     it "waits on the token limiter" $
       withServer status200 $ \served baseUrl -> do
         httpEnv <- newEnv 5 0
-        limiter <-
-          makeTokenLimiter
-            TokenLimitConfig
-              { tokenLimitConfigInitialTokens = 1,
-                tokenLimitConfigMaxTokens = 1,
-                tokenLimitConfigTokensPerSecond = 0
-              }
-        let clientEnv = servantClientEnv httpEnv {httpEnvTokenLimiter = Just limiter} baseUrl (const LevelError)
-        runNoLoggingT (callStreamingClient clientEnv streamingNumberClient) `shouldReturn` Right 1
+        limiter <- newRequestLimiter 1
+        let clientEnv = servantClientEnv (withRequestLimiter limiter httpEnv) baseUrl (const LevelError)
+        replicateM_ 50 (runNoLoggingT (callStreamingClient clientEnv streamingNumberClient) `shouldReturn` Right 1)
         result <- timeout 200000 (runNoLoggingT (callStreamingClient clientEnv streamingNumberClient))
         isNothing result `shouldBe` True
-        readIORef served `shouldReturn` 1
+        readIORef served `shouldReturn` 50

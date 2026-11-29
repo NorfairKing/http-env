@@ -1,7 +1,11 @@
 -- | Pacing requests per key, such as per account of a dependency that meters
 -- each account separately, at a rate the dependency's answers can correct.
 module Network.HTTP.Env.Pacing
-  ( KeyedLimiters,
+  ( RequestLimiter,
+    newRequestLimiter,
+    waitForRequest,
+    requestLimiterTokenLimiter,
+    KeyedLimiters,
     newKeyedLimiters,
     keyedLimiter,
     observeRequestsPerHour,
@@ -12,20 +16,39 @@ where
 
 import Control.Concurrent.TokenLimiter.Concurrent
   ( Count,
+    MonotonicDiffNanos,
     TokenLimitConfig (..),
     TokenLimiter (..),
     makeTokenLimiter,
+    waitDebit,
   )
 import Control.Monad (when)
 import Data.Hashable (Hashable)
 import qualified StmContainers.Map as StmMap
 import UnliftIO
 
+-- | A token limiter that one request debits a request's worth of tokens
+-- from, so that its rate is in requests per hour.
+newtype RequestLimiter = RequestLimiter TokenLimiter
+
+-- | A full limiter that refills at the given number of requests per hour.
+newRequestLimiter :: (MonadIO m) => Count -> m RequestLimiter
+newRequestLimiter requestsPerHour =
+  liftIO (RequestLimiter <$> makeTokenLimiter (requestsPerHourConfig requestsPerHour))
+
+-- | Wait until one more request may go; how long it waited, if at all.
+waitForRequest :: (MonadIO m) => RequestLimiter -> m (Maybe MonotonicDiffNanos)
+waitForRequest (RequestLimiter limiter) = liftIO (waitDebit limiter requestTokenCost)
+
+-- | The token limiter underneath, to inspect.
+requestLimiterTokenLimiter :: RequestLimiter -> TokenLimiter
+requestLimiterTokenLimiter (RequestLimiter limiter) = limiter
+
 -- | A token limiter per key, made on first use.
 data KeyedLimiters k = KeyedLimiters
   { -- | The rate a key is paced at until the dependency says otherwise.
     keyedLimitersRequestsPerHour :: !Count,
-    keyedLimitersMap :: !(StmMap.Map k TokenLimiter)
+    keyedLimitersMap :: !(StmMap.Map k RequestLimiter)
   }
 
 -- | Limiters that pace a new key at the given rate until told otherwise.
@@ -39,10 +62,10 @@ newKeyedLimiters requestsPerHour = do
       }
 
 -- | The limiter of a key, the same one every time for the same key.
-keyedLimiter :: (MonadIO m, Hashable k) => KeyedLimiters k -> k -> m TokenLimiter
+keyedLimiter :: (MonadIO m, Hashable k) => KeyedLimiters k -> k -> m RequestLimiter
 keyedLimiter limiters key = liftIO $ do
   let limiterMap = keyedLimitersMap limiters
-  fresh <- makeTokenLimiter $ requestsPerHourConfig (keyedLimitersRequestsPerHour limiters)
+  fresh <- newRequestLimiter (keyedLimitersRequestsPerHour limiters)
   atomically $ do
     existing <- StmMap.lookup key limiterMap
     case existing of
@@ -59,11 +82,12 @@ keyedLimiter limiters key = liftIO $ do
 observeRequestsPerHour :: (MonadIO m, Hashable k) => KeyedLimiters k -> k -> Count -> m ()
 observeRequestsPerHour limiters key requestsPerHour = liftIO $ do
   let limiterMap = keyedLimitersMap limiters
-  fresh <- makeTokenLimiter $ requestsPerHourConfig requestsPerHour
+  fresh <- newRequestLimiter requestsPerHour
   atomically $ do
     existing <- StmMap.lookup key limiterMap
-    let paced = fmap (tokenLimitConfigTokensPerSecond . tokenLimiterConfig) existing
-    when (paced /= Just (tokenLimitConfigTokensPerSecond (tokenLimiterConfig fresh))) $
+    let pacedAt :: RequestLimiter -> Count
+        pacedAt = tokenLimitConfigTokensPerSecond . tokenLimiterConfig . requestLimiterTokenLimiter
+    when (fmap pacedAt existing /= Just (pacedAt fresh)) $
       StmMap.insert fresh key limiterMap
 
 -- | A limiter that refills at the given number of requests per hour, starting

@@ -16,26 +16,26 @@ import Test.Syd.Validity
 spec :: Spec
 spec = do
   describe "formatDuration" $ do
+    it "formats zero in seconds" $
+      formatDuration (Duration 0) `shouldBe` "0s"
     it "formats seconds" $
       formatDuration (Duration 30) `shouldBe` "30s"
     it "formats a minute less a second in seconds" $
       formatDuration (Duration 59) `shouldBe` "59s"
     it "formats minutes" $
       formatDuration (Duration 120) `shouldBe` "2m"
-    it "formats an hour less a minute in minutes" $
-      formatDuration (Duration 3599) `shouldBe` "59m"
+    it "formats what no minute divides in seconds" $
+      formatDuration (Duration 3599) `shouldBe` "3599s"
+    it "formats a fraction of a second exactly" $
+      formatDuration (Duration 0.1) `shouldBe` "0.1s"
     it "formats hours" $
       formatDuration (Duration 7200) `shouldBe` "2h"
-    it "formats a day less a second in hours" $
-      formatDuration (Duration 86399) `shouldBe` "23h"
+    it "formats what no hour divides in the largest unit that does" $
+      formatDuration (Duration 5400) `shouldBe` "90m"
     it "formats days" $
       formatDuration (Duration 172800) `shouldBe` "2d"
-    it "formats a week less a second in days" $
-      formatDuration (Duration 604799) `shouldBe` "6d"
     it "formats weeks" $
       formatDuration (Duration 1209600) `shouldBe` "2w"
-    it "formats thirty days less a second in weeks" $
-      formatDuration (Duration 2591999) `shouldBe` "4w"
     it "formats months" $
       formatDuration (Duration 5184000) `shouldBe` "2M"
     it "formats each unit from the moment it is filled once" $

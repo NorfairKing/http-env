@@ -384,7 +384,7 @@
       within: []
     - name: fromInteger
       message: "Polymorphic conversion can silently overflow or truncate. Use a monomorphic conversion."
-      within: []
+      within: [Network.HTTP.Env.Numeric]
 
 - extensions:
     - name: DeriveAnyClass

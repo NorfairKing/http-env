@@ -36,7 +36,7 @@ import Data.Validity.Time ()
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Generics (Generic)
-import Network.HTTP.Env.Numeric (intToWord, nominalDiffTimeToDouble, wordToInt)
+import Network.HTTP.Env.Numeric (intToWord, nominalDiffTimeToNanos, wordToInt)
 import UnliftIO
 
 -- | How many failures a budget allows, and over how long.
@@ -62,11 +62,11 @@ validateFailureBudgetSettings settings@(FailureBudgetSettings failures window) =
     ]
 {-# ANN validateFailureBudgetSettings ("DisableMutation: ListLit" :: String) #-}
 
--- | A handful of failures an hour.
+-- | Ten failures an hour.
 defaultFailureBudgetSettings :: FailureBudgetSettings
 defaultFailureBudgetSettings =
   FailureBudgetSettings
-    { failureBudgetSettingsFailures = 5,
+    { failureBudgetSettingsFailures = 10,
       failureBudgetSettingsWindow = 3_600
     }
 
@@ -106,7 +106,7 @@ emptyFailureBudget settings =
   FailureBudget
     { failureBudgetLimit = failureBudgetSettingsFailures settings,
       failureBudgetWindowNanos =
-        round (nominalDiffTimeToDouble (failureBudgetSettingsWindow settings) * 1_000_000_000),
+        nominalDiffTimeToNanos (failureBudgetSettingsWindow settings),
       failureBudgetFailures = Seq.empty
     }
 
@@ -126,9 +126,9 @@ failuresWithin now budget =
 -- | Whether a failure at the given stamp is within the window at this time.
 -- A stamp later than the time counts: a recorder can read the clock after a
 -- reader did.
--- The window is added rather than subtracted so that nothing wraps.
+-- Compared as integers, so that nothing wraps or overflows.
 isWithin :: FailureBudget -> Word64 -> Word64 -> Bool
-isWithin budget now failedAt = now < failedAt + failureBudgetWindowNanos budget
+isWithin budget now failedAt = toInteger now - toInteger failedAt < toInteger (failureBudgetWindowNanos budget)
 
 -- | Whether a budget has room for more failures.
 data FailureBudgetStatus

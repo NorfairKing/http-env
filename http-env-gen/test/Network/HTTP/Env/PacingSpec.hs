@@ -42,7 +42,7 @@ spec = do
         limiters <- newKeyedLimiters 4500
         first <- keyedLimiter limiters key
         second <- keyedLimiter limiters key
-        (tokenLimiterLastServiced first == tokenLimiterLastServiced second)
+        (tokenLimiterLastServiced (requestLimiterTokenLimiter first) == tokenLimiterLastServiced (requestLimiterTokenLimiter second))
           `shouldBe` True
 
     it "gives different keys different limiters" $
@@ -50,7 +50,7 @@ spec = do
         limiters <- newKeyedLimiters 4500
         first <- keyedLimiter limiters key
         second <- keyedLimiter limiters (key + 1)
-        (tokenLimiterLastServiced first == tokenLimiterLastServiced second)
+        (tokenLimiterLastServiced (requestLimiterTokenLimiter first) == tokenLimiterLastServiced (requestLimiterTokenLimiter second))
           `shouldBe` False
 
     it "keeps every key's limiter as the others are used" $
@@ -60,16 +60,16 @@ spec = do
         other <- keyedLimiter limiters (key + 1)
         oneAgain <- keyedLimiter limiters key
         otherAgain <- keyedLimiter limiters (key + 1)
-        (tokenLimiterLastServiced one == tokenLimiterLastServiced oneAgain)
+        (tokenLimiterLastServiced (requestLimiterTokenLimiter one) == tokenLimiterLastServiced (requestLimiterTokenLimiter oneAgain))
           `shouldBe` True
-        (tokenLimiterLastServiced other == tokenLimiterLastServiced otherAgain)
+        (tokenLimiterLastServiced (requestLimiterTokenLimiter other) == tokenLimiterLastServiced (requestLimiterTokenLimiter otherAgain))
           `shouldBe` True
 
     it "gives concurrent callers on one key the same limiter" $
       forAllValid $ \(key :: Int) -> do
         limiters <- newKeyedLimiters 4500
         gotten <- replicateConcurrently 16 (keyedLimiter limiters key)
-        case map tokenLimiterLastServiced gotten of
+        case map (tokenLimiterLastServiced . requestLimiterTokenLimiter) gotten of
           [] -> expectationFailure "asked for no limiters"
           firstVar : rest -> all (== firstVar) rest `shouldBe` True
 
@@ -81,7 +81,7 @@ spec = do
           limiters <- newKeyedLimiters 4500
           observeRequestsPerHour limiters key allowed
           limiter <- keyedLimiter limiters key
-          tokenLimitConfigTokensPerSecond (tokenLimiterConfig limiter)
+          tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
             `shouldBe` allowed
 
     it "replaces the rate a key was already paced at" $
@@ -90,7 +90,7 @@ spec = do
         observeRequestsPerHour limiters key 9000
         observeRequestsPerHour limiters key 12500
         limiter <- keyedLimiter limiters key
-        tokenLimitConfigTokensPerSecond (tokenLimiterConfig limiter)
+        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
           `shouldBe` 12500
 
     it "keeps the same bucket when the dependency reports the rate it is already using" $
@@ -100,7 +100,7 @@ spec = do
         beforehand <- keyedLimiter limiters key
         observeRequestsPerHour limiters key 9000
         afterwards <- keyedLimiter limiters key
-        (tokenLimiterLastServiced beforehand == tokenLimiterLastServiced afterwards)
+        (tokenLimiterLastServiced (requestLimiterTokenLimiter beforehand) == tokenLimiterLastServiced (requestLimiterTokenLimiter afterwards))
           `shouldBe` True
 
     it "takes the dependency's word for a key that has no limiter yet" $
@@ -108,7 +108,7 @@ spec = do
         limiters <- newKeyedLimiters 9000
         observeRequestsPerHour limiters key 9000
         limiter <- keyedLimiter limiters key
-        tokenLimitConfigTokensPerSecond (tokenLimiterConfig limiter)
+        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
           `shouldBe` 9000
 
     it "paces no key but the one the dependency answered about" $
@@ -116,5 +116,5 @@ spec = do
         limiters <- newKeyedLimiters 4500
         observeRequestsPerHour limiters key 12500
         other <- keyedLimiter limiters (key + 1)
-        tokenLimitConfigTokensPerSecond (tokenLimiterConfig other)
+        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter other))
           `shouldBe` 4500

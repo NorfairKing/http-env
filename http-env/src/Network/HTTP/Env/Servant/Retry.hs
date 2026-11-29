@@ -57,26 +57,11 @@ runClientMWithRetries' logPolicy mBreaker mBudget errorLogLevel runner policy fu
       when (num > 1) $ logDebug $ Text.pack $ unwords ["Attempt", show @Int num]
       -- The runner can throw a connection failure rather than return one,
       -- for example when streaming.
-      errOrResult <-
-        liftIO $ do
-          errOrThrow <- catchConnectionException logPolicy (runner func clientEnv)
-          pure $ case errOrThrow of
-            Left someException -> Left (Oneshot.ConnectionError someException)
-            Right res -> res
-      case errOrResult of
-        Right _ -> pure ()
-        Left err | shouldRetryClientError err -> pure ()
-        Left err ->
-          logWarn $
-            Text.pack $
-              unlines
-                [ unwords
-                    [ "Servant request failed:",
-                      concat ["(attempt ", show @Int num, ")"],
-                      ppShow @Oneshot.ClientError (scrubClientError logPolicy err)
-                    ]
-                ]
-      pure errOrResult
+      liftIO $ do
+        errOrThrow <- catchConnectionException logPolicy (runner func clientEnv)
+        pure $ case errOrThrow of
+          Left someException -> Left (Oneshot.ConnectionError someException)
+          Right res -> res
   case result of
     Left CircuitBreakerErrorOpen -> pure (Left CircuitBreakerErrorOpen)
     Left (CircuitBreakerErrorUnderlying err) -> do

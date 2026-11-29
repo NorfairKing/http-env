@@ -3,10 +3,6 @@
 
 module Network.HTTP.Env.HttpClientSpec (spec) where
 
-import Control.Concurrent.TokenLimiter.Concurrent
-  ( TokenLimitConfig (..),
-    makeTokenLimiter,
-  )
 import Control.Monad (replicateM_)
 import Control.Monad.Logger.CallStack (LogLevel (LevelInfo, LevelWarn), runLoggingT, runNoLoggingT)
 import Control.Retry (limitRetries)
@@ -21,7 +17,7 @@ import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient
 import Network.HTTP.Env.LogPolicy (defaultLogPolicy)
-import Network.HTTP.Env.Pacing (keyedLimiter, newKeyedLimiters)
+import Network.HTTP.Env.Pacing (keyedLimiter, newKeyedLimiters, newRequestLimiter)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..))
 import Network.HTTP.Types (status200, status429, status503)
 import Network.Wai (responseLBS)
@@ -50,7 +46,7 @@ spec = do
             httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
             httpEnvCircuitBreaker = Just breaker,
             httpEnvFailureBudget = Nothing,
-            httpEnvTokenLimiter = Nothing,
+            httpEnvRequestLimiter = Nothing,
             httpEnvLogPolicy = defaultLogPolicy,
             httpEnvRateLimitHeaders = Nothing
           }
@@ -63,7 +59,7 @@ spec = do
             httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
             httpEnvCircuitBreaker = Nothing,
             httpEnvFailureBudget = Nothing,
-            httpEnvTokenLimiter = Nothing,
+            httpEnvRequestLimiter = Nothing,
             httpEnvLogPolicy = defaultLogPolicy,
             httpEnvRateLimitHeaders = Nothing
           }
@@ -101,7 +97,7 @@ spec = do
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
                 httpEnvCircuitBreaker = Just breaker,
                 httpEnvFailureBudget = Nothing,
-                httpEnvTokenLimiter = Nothing,
+                httpEnvRequestLimiter = Nothing,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
               }
@@ -125,7 +121,7 @@ spec = do
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
-                httpEnvTokenLimiter = Just limiter,
+                httpEnvRequestLimiter = Just limiter,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Nothing
               }
@@ -146,7 +142,7 @@ spec = do
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 2),
                 httpEnvCircuitBreaker = Just breaker,
                 httpEnvFailureBudget = Just budget,
-                httpEnvTokenLimiter = Nothing,
+                httpEnvRequestLimiter = Nothing,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
               }
@@ -181,7 +177,7 @@ spec = do
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
-                httpEnvTokenLimiter = Nothing,
+                httpEnvRequestLimiter = Nothing,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Nothing
               }
@@ -197,7 +193,7 @@ spec = do
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 1),
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
-                httpEnvTokenLimiter = Nothing,
+                httpEnvRequestLimiter = Nothing,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Nothing
               }
@@ -218,7 +214,7 @@ spec = do
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 1),
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Just budget,
-                httpEnvTokenLimiter = Nothing,
+                httpEnvRequestLimiter = Nothing,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Nothing
               }
@@ -253,7 +249,7 @@ spec = do
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
                 httpEnvCircuitBreaker = Just breaker,
                 httpEnvFailureBudget = Nothing,
-                httpEnvTokenLimiter = Nothing,
+                httpEnvRequestLimiter = Nothing,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Nothing
               }
@@ -292,7 +288,7 @@ spec = do
                   httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 10),
                   httpEnvCircuitBreaker = Just breaker,
                   httpEnvFailureBudget = Nothing,
-                  httpEnvTokenLimiter = Nothing,
+                  httpEnvRequestLimiter = Nothing,
                   httpEnvLogPolicy = defaultLogPolicy,
                   httpEnvRateLimitHeaders = Nothing
                 }
@@ -315,22 +311,17 @@ spec = do
     it "waits on the token limiter before attempting the request" $ do
       man <- newManager defaultManagerSettings
       req <- parseRequest "http://127.0.0.1:1/"
-      limiter <-
-        makeTokenLimiter
-          TokenLimitConfig
-            { tokenLimitConfigInitialTokens = 0,
-              tokenLimitConfigMaxTokens = 0,
-              tokenLimitConfigTokensPerSecond = 0
-            }
+      limiter <- newRequestLimiter 1
       let env =
             HttpEnv
               { httpEnvManager = man,
                 httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
-                httpEnvTokenLimiter = Just limiter,
+                httpEnvRequestLimiter = Just limiter,
                 httpEnvLogPolicy = defaultLogPolicy,
                 httpEnvRateLimitHeaders = Nothing
               }
+      replicateM_ 50 (runNoLoggingT (httpCall env req))
       result <- timeout 200000 (runNoLoggingT (httpCall env req))
       result `shouldSatisfy` isNothing

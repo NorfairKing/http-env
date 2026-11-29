@@ -6,6 +6,7 @@ module Network.HTTP.Env.HttpClient
   ( HttpEnv (..),
     HttpRetryPolicy (..),
     httpEnvResetTimeout,
+    withRequestLimiter,
     httpCall,
     HttpEnvError (..),
     httpEnvError,
@@ -15,7 +16,6 @@ module Network.HTTP.Env.HttpClient
   )
 where
 
-import Control.Concurrent.TokenLimiter.Concurrent (TokenLimiter, waitDebit)
 import Control.Monad (forM_)
 import Control.Monad.IO.Class
 import Control.Monad.Logger.CallStack
@@ -27,6 +27,7 @@ import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, FailureBudgetReport, peekFailureBudget)
 import Network.HTTP.Env.HttpClient.Retry (httpLbsWithRetry)
 import Network.HTTP.Env.LogPolicy (LogPolicy)
+import Network.HTTP.Env.Pacing (RequestLimiter, waitForRequest)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders, httpExceptionRateLimitWait)
 import UnliftIO
 
@@ -40,11 +41,15 @@ data HttpEnv = HttpEnv
     httpEnvRetryPolicy :: !HttpRetryPolicy,
     httpEnvCircuitBreaker :: !(Maybe CircuitBreakerEnv),
     httpEnvFailureBudget :: !(Maybe FailureBudgetEnv),
-    httpEnvTokenLimiter :: !(Maybe TokenLimiter),
+    httpEnvRequestLimiter :: !(Maybe RequestLimiter),
     httpEnvLogPolicy :: !LogPolicy,
     -- | How the dependency says a quota is spent, if it does.
     httpEnvRateLimitHeaders :: !(Maybe RateLimitHeaders)
   }
+
+-- | The env, pacing every call through the given limiter.
+withRequestLimiter :: RequestLimiter -> HttpEnv -> HttpEnv
+withRequestLimiter limiter env = env {httpEnvRequestLimiter = Just limiter}
 
 -- | The reset timeout of this env's breaker, or the default without one.
 httpEnvResetTimeout :: HttpEnv -> NominalDiffTime
@@ -57,14 +62,14 @@ httpEnvResetTimeout =
 -- | Perform an HTTP request through the env's layers and read the whole body.
 -- A spent quota is read from the exception a refusal throws, as with
 -- 'Network.HTTP.Client.parseUrlThrow'.
--- The token limiter is debited once per call, not per attempt.
+-- The request limiter is debited once per call, not per attempt.
 httpCall ::
   (MonadLogger m, MonadUnliftIO m) =>
   HttpEnv ->
   Request ->
   m (Either (HttpEnvError HttpException) (Response LB.ByteString))
 httpCall env request = do
-  forM_ (httpEnvTokenLimiter env) $ \limiter -> liftIO $ waitDebit limiter 1
+  forM_ (httpEnvRequestLimiter env) waitForRequest
   let policy = case httpEnvRetryPolicy env of HttpRetryPolicy p -> p
   result <- httpLbsWithRetry (httpEnvLogPolicy env) (httpEnvCircuitBreaker env) (httpEnvFailureBudget env) policy request (httpEnvManager env)
   now <- liftIO getCurrentTime
@@ -77,6 +82,8 @@ data HttpEnvError e
   = -- | The breaker is open, so nothing was sent.
     HttpEnvErrorCircuitOpen
   | -- | The dependency said a quota is spent; try again after the wait.
+    -- It counts as an answer, so it resets the breaker's count of
+    -- consecutive failures and closes a probing breaker.
     HttpEnvErrorRateLimited !NominalDiffTime !e
   | -- | Any other failure, with the dependency's own error.
     HttpEnvErrorFailed !e

@@ -1,6 +1,5 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE NumericUnderscores #-}
 
 -- | Configuration for 'Network.HTTP.Env.HttpClient.HttpEnv'.
 -- Overrides are applied after parsing, because opt-env-conf cannot use one
@@ -42,6 +41,7 @@ import Network.HTTP.Env.CircuitBreaker.Retry (Attempts (..), defaultAttempts, li
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpRetryPolicy (..))
 import Network.HTTP.Env.LogPolicy (LogPolicy)
+import Network.HTTP.Env.Numeric (nominalDiffTimeToMicros)
 import Network.HTTP.Env.OptParse.Duration (Duration (..), parseDuration, renderDurationParseError)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders, parseRateLimitHeaders, renderRateLimitHeaders)
 import OptEnvConf
@@ -68,7 +68,7 @@ instance Validity HttpEnvSettings
 -- * 4 attempts per request, with 'defaultBackoffSettings' between them;
 -- * a circuit breaker that opens after 5 consecutive failed requests and
 --   probes after 30s;
--- * a failure budget of 5 failed requests an hour;
+-- * a failure budget of 10 failed requests an hour;
 -- * no rate-limit headers.
 defaultHttpEnvSettings :: HttpEnvSettings
 defaultHttpEnvSettings =
@@ -119,9 +119,9 @@ defaultBackoffSettings =
 -- attempts of its own.
 backoffPolicy :: (MonadIO m) => BackoffSettings -> RetryPolicyM m
 backoffPolicy (BackoffSettings base maxDelay maxTotalDelay) =
-  let micros :: NominalDiffTime -> Int
-      micros d = round (d * 1_000_000)
-   in limitRetriesByCumulativeDelay (micros maxTotalDelay) (capDelay (micros maxDelay) (fullJitterBackoff (micros base)))
+  limitRetriesByCumulativeDelay
+    (nominalDiffTimeToMicros maxTotalDelay)
+    (capDelay (nominalDiffTimeToMicros maxDelay) (fullJitterBackoff (nominalDiffTimeToMicros base)))
 
 -- | What an operator set of a t'HttpEnvSettings'; 'Nothing' leaves a field be.
 data HttpEnvOverrides = HttpEnvOverrides
@@ -477,7 +477,7 @@ newHttpEnv envName settings logPolicy manager = do
             ),
         httpEnvCircuitBreaker = Just breaker,
         httpEnvFailureBudget = Just budget,
-        httpEnvTokenLimiter = Nothing,
+        httpEnvRequestLimiter = Nothing,
         httpEnvLogPolicy = logPolicy,
         httpEnvRateLimitHeaders = httpEnvSettingsRateLimitHeaders settings
       }

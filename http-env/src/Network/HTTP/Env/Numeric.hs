@@ -1,4 +1,5 @@
 {-# LANGUAGE NumericUnderscores #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 -- | Monomorphic numeric conversions.
 -- Assumes a 64-bit platform, where an 'Int' holds every 'Word' and 'Int64'.
@@ -7,8 +8,9 @@ module Network.HTTP.Env.Numeric
     intToWord,
     int64ToInt,
     intToNominalDiffTime,
-    nominalDiffTimeToDouble,
     nanosToNominalDiffTime,
+    nominalDiffTimeToNanos,
+    nominalDiffTimeToMicros,
     rationalToNominalDiffTime,
     scientificToRational,
   )
@@ -35,13 +37,23 @@ int64ToInt = fromIntegral
 intToNominalDiffTime :: Int -> NominalDiffTime
 intToNominalDiffTime = fromIntegral
 
--- | Seconds, as a 'Double'.
-nominalDiffTimeToDouble :: NominalDiffTime -> Double
-nominalDiffTimeToDouble = realToFrac
-
 -- | A whole number of nanoseconds, as a duration.
 nanosToNominalDiffTime :: Word64 -> NominalDiffTime
 nanosToNominalDiffTime nanos = fromIntegral nanos / 1_000_000_000
+
+-- | Rounded to the nearest nanosecond, and held between zero and 'maxBound'.
+nominalDiffTimeToNanos :: NominalDiffTime -> Word64
+nominalDiffTimeToNanos = saturatingRound 1_000_000_000
+
+-- | Rounded to the nearest microsecond, and held between zero and 'maxBound'.
+nominalDiffTimeToMicros :: NominalDiffTime -> Int
+nominalDiffTimeToMicros = saturatingRound 1_000_000
+
+saturatingRound :: forall a. (Bounded a, Integral a) => Rational -> NominalDiffTime -> a
+saturatingRound perSecond d =
+  let rounded :: Integer
+      rounded = round (toRational d * perSecond)
+   in fromInteger (max 0 (min (toInteger (maxBound :: a)) rounded))
 
 -- | Seconds, as a 'Rational'.
 rationalToNominalDiffTime :: Rational -> NominalDiffTime

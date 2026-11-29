@@ -63,6 +63,7 @@ test-suite http-env-test
       Network.HTTP.Env.LogPolicySpec
       Network.HTTP.Env.ManagerSpec
       Network.HTTP.Env.MetricsSpec
+      Network.HTTP.Env.NumericSpec
       Network.HTTP.Env.OptParse.DurationSpec
       Network.HTTP.Env.OptParseSpec
       Network.HTTP.Env.PacingSpec

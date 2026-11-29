@@ -13,7 +13,6 @@ module Network.HTTP.Env.Servant.Client
   )
 where
 
-import Control.Concurrent.TokenLimiter.Concurrent (TokenLimiter, waitDebit)
 import Control.DeepSeq (NFData)
 import Control.Monad (forM_)
 import Control.Monad.IO.Class
@@ -25,6 +24,7 @@ import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, peekFailureBudget)
 import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError, HttpEnvReport (..), HttpRetryPolicy (..), httpEnvError)
 import Network.HTTP.Env.LogPolicy (LogPolicy)
+import Network.HTTP.Env.Pacing (RequestLimiter, waitForRequest)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders, isRateLimited, rateLimitWait)
 import Network.HTTP.Env.Servant.Retry
   ( runClientMWithRetries,
@@ -43,7 +43,7 @@ data ClientEnv = ClientEnv
     clientEnvRetryPolicy :: !ClientRetryPolicy,
     clientEnvCircuitBreaker :: !(Maybe CircuitBreakerEnv),
     clientEnvFailureBudget :: !(Maybe FailureBudgetEnv),
-    clientEnvTokenLimiter :: !(Maybe TokenLimiter),
+    clientEnvRequestLimiter :: !(Maybe RequestLimiter),
     -- | The log level of a call's final error.
     clientEnvErrorLogLevel :: !(Servant.ClientError -> LogLevel),
     clientEnvLogPolicy :: !LogPolicy,
@@ -60,7 +60,7 @@ servantClientEnv httpEnv baseUrl errorLogLevel =
           clientEnvRetryPolicy = ClientRetryPolicy policy,
           clientEnvCircuitBreaker = httpEnvCircuitBreaker httpEnv,
           clientEnvFailureBudget = httpEnvFailureBudget httpEnv,
-          clientEnvTokenLimiter = httpEnvTokenLimiter httpEnv,
+          clientEnvRequestLimiter = httpEnvRequestLimiter httpEnv,
           clientEnvErrorLogLevel = errorLogLevel,
           clientEnvLogPolicy = httpEnvLogPolicy httpEnv,
           clientEnvRateLimitHeaders = httpEnvRateLimitHeaders httpEnv
@@ -73,7 +73,7 @@ callClient ::
   Servant.ClientM a ->
   m (Either (HttpEnvError Servant.ClientError) a)
 callClient env func = do
-  forM_ (clientEnvTokenLimiter env) $ \limiter -> liftIO (waitDebit limiter 1)
+  forM_ (clientEnvRequestLimiter env) waitForRequest
   let ClientRetryPolicy policy = clientEnvRetryPolicy env
   result <- runClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
   classifyCallError env result
@@ -85,7 +85,7 @@ callStreamingClient ::
   Streaming.ClientM a ->
   m (Either (HttpEnvError Servant.ClientError) a)
 callStreamingClient env func = do
-  forM_ (clientEnvTokenLimiter env) $ \limiter -> liftIO (waitDebit limiter 1)
+  forM_ (clientEnvRequestLimiter env) waitForRequest
   let ClientRetryPolicy policy = clientEnvRetryPolicy env
   result <- runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
   classifyCallError env result

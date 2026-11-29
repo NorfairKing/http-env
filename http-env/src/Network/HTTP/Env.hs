@@ -92,6 +92,9 @@ module Network.HTTP.Env
     newHttpEnv,
     HttpEnvName (..),
     HttpEnv,
+    withRequestLimiter,
+    RequestLimiter,
+    newRequestLimiter,
     tlsManagerSettingsWithMaxHeaderLength,
     withUserAgent,
     LogPolicy (..),
@@ -123,7 +126,7 @@ where
 import Network.HTTP.Env.CircuitBreaker (CircuitBreakerError (..), CircuitBreakerSettings (..), CircuitReport (..))
 import Network.HTTP.Env.CircuitBreaker.Retry (Attempts (..))
 import Network.HTTP.Env.FailureBudget (FailureBudgetReport (..), FailureBudgetSettings (..), FailureBudgetStatus (..))
-import Network.HTTP.Env.HttpClient (HttpEnv, HttpEnvError (..), HttpEnvReport (..), httpCall, httpEnvErrorCircuitBreakerError, peekHttpEnv)
+import Network.HTTP.Env.HttpClient (HttpEnv, HttpEnvError (..), HttpEnvReport (..), httpCall, httpEnvErrorCircuitBreakerError, peekHttpEnv, withRequestLimiter)
 import Network.HTTP.Env.LogPolicy (LogPolicy (..), defaultLogPolicy)
 import Network.HTTP.Env.Manager (tlsManagerSettingsWithMaxHeaderLength, withUserAgent)
 import Network.HTTP.Env.Metrics (httpEnvReportValue, httpEnvSample)
@@ -142,4 +145,5 @@ import Network.HTTP.Env.OptParse
     noHttpEnvOverrides,
     resolveHttpEnvSettings,
   )
+import Network.HTTP.Env.Pacing (RequestLimiter, newRequestLimiter)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..))

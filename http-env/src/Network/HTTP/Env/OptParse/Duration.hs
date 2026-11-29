@@ -18,6 +18,8 @@ where
 import Autodocodec
 import Control.Arrow (left)
 import qualified Data.Char as Char
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Ratio (denominator, numerator)
 import Data.Scientific (Scientific)
 import qualified Data.Text as Text
 import Data.Time (NominalDiffTime)
@@ -39,18 +41,26 @@ instance HasCodec Duration where
         (bimapCodec (left renderDurationParseError . parseDuration) formatDuration codec)
         (dimapCodec (Duration . intToNominalDiffTime) (round . unDuration) codec)
 
--- | The largest unit the duration fills at least once, rounded down.
+-- | In the largest unit that divides the duration exactly, or in seconds.
 formatDuration :: Duration -> String
-formatDuration (Duration d)
-  | s < 60 = concat [show @Integer s, "s"]
-  | s < 60 * 60 = concat [show @Integer (s `div` 60), "m"]
-  | s < 24 * 60 * 60 = concat [show @Integer (s `div` (60 * 60)), "h"]
-  | s < 7 * 24 * 60 * 60 = concat [show @Integer (s `div` (24 * 60 * 60)), "d"]
-  | s < 30 * 24 * 60 * 60 = concat [show @Integer (s `div` (7 * 24 * 60 * 60)), "w"]
-  | otherwise = concat [show @Integer (s `div` (30 * 24 * 60 * 60)), "M"]
-  where
-    s :: Integer
-    s = round d
+formatDuration (Duration d) =
+  let units :: [(Rational, String)]
+      units =
+        [ (30 * 24 * 60 * 60, "M"),
+          (7 * 24 * 60 * 60, "w"),
+          (24 * 60 * 60, "d"),
+          (60 * 60, "h"),
+          (60, "m")
+        ]
+      seconds :: Rational
+      seconds = toRational d
+      inUnit :: (Rational, String) -> Maybe String
+      inUnit (size, unit) =
+        let count = seconds / size
+         in if seconds /= 0 && denominator count == 1
+              then Just (concat [show @Integer (numerator count), unit])
+              else Nothing
+   in fromMaybe (show @NominalDiffTime d) (listToMaybe (mapMaybe inUnit units))
 
 -- | Why a duration could not be read.
 data DurationParseError
