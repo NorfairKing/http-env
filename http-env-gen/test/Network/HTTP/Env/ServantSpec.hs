@@ -20,7 +20,7 @@ spec =
   describe "Network.HTTP.Env.Servant" $
     it "is enough to make a servant client env and call a dependency through it" $ do
       man <- newManager (tlsManagerSettingsWithMaxHeaderLength 65536)
-      httpEnv <- runNoLoggingT (newHttpEnv "test" defaultHttpEnvSettings defaultLogPolicy man)
+      httpEnv <- runNoLoggingT (newHttpEnv (HttpEnvName "test") defaultHttpEnvSettings defaultLogPolicy man)
       Warp.testWithApplication (pure (\_ respond -> respond (responseLBS status200 [("Content-Type", "application/json")] "1"))) $ \serverPort -> do
         let clientEnv = servantClientEnv httpEnv (BaseUrl Http "127.0.0.1" serverPort "") (const LevelError)
         result <- runNoLoggingT (callClient clientEnv (client (Proxy @(Get '[JSON] Int))))

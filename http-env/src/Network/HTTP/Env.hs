@@ -15,7 +15,7 @@
 -- > main :: IO ()
 -- > main = runStderrLoggingT $ do
 -- >   manager <- liftIO $ newManager (withUserAgent "my-app" (tlsManagerSettingsWithMaxHeaderLength 65536))
--- >   env <- newHttpEnv "example" defaultHttpEnvSettings defaultLogPolicy manager
+-- >   env <- newHttpEnv (HttpEnvName "example") defaultHttpEnvSettings defaultLogPolicy manager
 -- >   request <- liftIO $ parseUrlThrow "https://example.com/api"
 -- >   result <- httpCall env request
 -- >   case result of
@@ -73,7 +73,9 @@ module Network.HTTP.Env
     HttpEnvSettings (..),
     defaultHttpEnvSettings,
     Attempts (..),
-    Backoff (..),
+    BackoffSettings (..),
+    defaultBackoffSettings,
+    BackoffOverrides (..),
     CircuitBreakerSettings (..),
     FailureBudgetSettings (..),
     HttpEnvOverrides (..),
@@ -88,6 +90,7 @@ module Network.HTTP.Env
 
     -- | One per dependency, each with a breaker and a budget of its own.
     newHttpEnv,
+    HttpEnvName (..),
     HttpEnv,
     tlsManagerSettingsWithMaxHeaderLength,
     withUserAgent,
@@ -117,23 +120,26 @@ module Network.HTTP.Env
   )
 where
 
-import Control.CircuitBreaker (CircuitBreakerError (..), CircuitBreakerSettings (..), CircuitReport (..))
-import Control.CircuitBreaker.Retry (Attempts (..))
-import Control.FailureBudget (FailureBudgetReport (..), FailureBudgetSettings (..), FailureBudgetStatus (..))
-import Network.HTTP.Client.Env (HttpEnv, HttpEnvError (..), HttpEnvReport (..), httpCall, httpEnvErrorCircuitBreakerError, peekHttpEnv)
-import Network.HTTP.Client.LogPolicy (LogPolicy (..), defaultLogPolicy)
-import Network.HTTP.Client.Manager (tlsManagerSettingsWithMaxHeaderLength, withUserAgent)
-import Network.HTTP.Client.Metrics (httpEnvReportValue, httpEnvSample)
-import Network.HTTP.Client.OptParse
-  ( Backoff (..),
+import Network.HTTP.Env.CircuitBreaker (CircuitBreakerError (..), CircuitBreakerSettings (..), CircuitReport (..))
+import Network.HTTP.Env.CircuitBreaker.Retry (Attempts (..))
+import Network.HTTP.Env.FailureBudget (FailureBudgetReport (..), FailureBudgetSettings (..), FailureBudgetStatus (..))
+import Network.HTTP.Env.HttpClient (HttpEnv, HttpEnvError (..), HttpEnvReport (..), httpCall, httpEnvErrorCircuitBreakerError, peekHttpEnv)
+import Network.HTTP.Env.LogPolicy (LogPolicy (..), defaultLogPolicy)
+import Network.HTTP.Env.Manager (tlsManagerSettingsWithMaxHeaderLength, withUserAgent)
+import Network.HTTP.Env.Metrics (httpEnvReportValue, httpEnvSample)
+import Network.HTTP.Env.OptParse
+  ( BackoffOverrides (..),
+    BackoffSettings (..),
     CircuitBreakerOverrides (..),
     FailureBudgetOverrides (..),
+    HttpEnvName (..),
     HttpEnvOverrides (..),
     HttpEnvSettings (..),
+    defaultBackoffSettings,
     defaultHttpEnvSettings,
     httpEnvOverridesParser,
     newHttpEnv,
     noHttpEnvOverrides,
     resolveHttpEnvSettings,
   )
-import Network.HTTP.Client.RateLimit (RateLimitHeaders (..))
+import Network.HTTP.Env.RateLimit (RateLimitHeaders (..))

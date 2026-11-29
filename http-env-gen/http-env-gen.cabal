@@ -31,10 +31,10 @@ source-repository head
 
 library
   exposed-modules:
-      Control.CircuitBreaker.Gen
-      Control.FailureBudget.Gen
-      Network.HTTP.Client.OptParse.Gen
-      Network.HTTP.Client.RateLimit.Gen
+      Network.HTTP.Env.CircuitBreaker.Gen
+      Network.HTTP.Env.FailureBudget.Gen
+      Network.HTTP.Env.OptParse.Gen
+      Network.HTTP.Env.RateLimit.Gen
   other-modules:
       Paths_http_env_gen
   hs-source-dirs:
@@ -55,22 +55,22 @@ test-suite http-env-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Control.CircuitBreaker.RetrySpec
-      Control.CircuitBreakerSpec
-      Control.FailureBudgetSpec
-      Network.HTTP.Client.EnvSpec
-      Network.HTTP.Client.LogPolicySpec
-      Network.HTTP.Client.ManagerSpec
-      Network.HTTP.Client.MetricsSpec
-      Network.HTTP.Client.OptParse.DurationSpec
-      Network.HTTP.Client.OptParseSpec
-      Network.HTTP.Client.PacingSpec
-      Network.HTTP.Client.RateLimitSpec
-      Network.HTTP.Client.RetrySpec
+      Network.HTTP.Env.CircuitBreaker.RetrySpec
+      Network.HTTP.Env.CircuitBreakerSpec
+      Network.HTTP.Env.FailureBudgetSpec
+      Network.HTTP.Env.HttpClient.RetrySpec
+      Network.HTTP.Env.HttpClientSpec
+      Network.HTTP.Env.LogPolicySpec
+      Network.HTTP.Env.ManagerSpec
+      Network.HTTP.Env.MetricsSpec
+      Network.HTTP.Env.OptParse.DurationSpec
+      Network.HTTP.Env.OptParseSpec
+      Network.HTTP.Env.PacingSpec
+      Network.HTTP.Env.RateLimitSpec
+      Network.HTTP.Env.Servant.ClientSpec
+      Network.HTTP.Env.Servant.RetrySpec
       Network.HTTP.Env.ServantSpec
       Network.HTTP.EnvSpec
-      Servant.Client.EnvSpec
-      Servant.Client.RetrySpec
       Spec
       Paths_http_env_gen
   hs-source-dirs:

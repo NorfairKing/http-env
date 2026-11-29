@@ -29,23 +29,23 @@ source-repository head
 
 library
   exposed-modules:
-      Control.CircuitBreaker
-      Control.CircuitBreaker.Numeric
-      Control.CircuitBreaker.Retry
-      Control.FailureBudget
-      Network.HTTP.Client.Env
-      Network.HTTP.Client.LogPolicy
-      Network.HTTP.Client.Manager
-      Network.HTTP.Client.Metrics
-      Network.HTTP.Client.OptParse
-      Network.HTTP.Client.OptParse.Duration
-      Network.HTTP.Client.Pacing
-      Network.HTTP.Client.RateLimit
-      Network.HTTP.Client.Retry
       Network.HTTP.Env
+      Network.HTTP.Env.CircuitBreaker
+      Network.HTTP.Env.CircuitBreaker.Retry
+      Network.HTTP.Env.FailureBudget
+      Network.HTTP.Env.HttpClient
+      Network.HTTP.Env.HttpClient.Retry
+      Network.HTTP.Env.LogPolicy
+      Network.HTTP.Env.Manager
+      Network.HTTP.Env.Metrics
+      Network.HTTP.Env.Numeric
+      Network.HTTP.Env.OptParse
+      Network.HTTP.Env.OptParse.Duration
+      Network.HTTP.Env.Pacing
+      Network.HTTP.Env.RateLimit
       Network.HTTP.Env.Servant
-      Servant.Client.Env
-      Servant.Client.Retry
+      Network.HTTP.Env.Servant.Client
+      Network.HTTP.Env.Servant.Retry
   other-modules:
       Paths_http_env
   hs-source-dirs:

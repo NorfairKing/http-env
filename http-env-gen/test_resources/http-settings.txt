@@ -1,4 +1,4 @@
-[36mUsage: [m[33mexample[m [36m[[m[37m--attempts-per-request[m [33mCOUNT[m[36m][m [36m[[m[37m--backoff-base[m [33mDURATION[m[36m][m [36m[[m[37m--circuit-breaker-failure-threshold[m [33mCOUNT[m[36m][m [36m[[m[37m--circuit-breaker-reset-timeout[m [33mDURATION[m[36m][m [36m[[m[37m--failure-budget-failures[m [33mCOUNT[m[36m][m [36m[[m[37m--failure-budget-window[m [33mDURATION[m[36m][m [36m[[m[37m--rate-limit-headers[m [33mHEADERS[m[36m][m
+[36mUsage: [m[33mexample[m [36m[[m[37m--attempts-per-request[m [33mCOUNT[m[36m][m [36m[[m[37m--backoff-base[m [33mDURATION[m[36m][m [36m[[m[37m--backoff-max-delay[m [33mDURATION[m[36m][m [36m[[m[37m--backoff-max-total-delay[m [33mDURATION[m[36m][m [36m[[m[37m--circuit-breaker-failure-threshold[m [33mCOUNT[m[36m][m [36m[[m[37m--circuit-breaker-reset-timeout[m [33mDURATION[m[36m][m [36m[[m[37m--failure-budget-failures[m [33mCOUNT[m[36m][m [36m[[m[37m--failure-budget-window[m [33mDURATION[m[36m][m [36m[[m[37m--rate-limit-headers[m [33mHEADERS[m[36m][m
 
 [36mAll settings[m:
   [34mShow this help text[m
@@ -14,11 +14,31 @@
     [37mattempts-per-request[m: # [32mor null[m
       [33m<integer>[m # [32m64 bit unsigned integer[m
 
-  [34mBase delay of the backoff between attempts[m
+  [34mBase of the random wait between attempts, doubled once per attempt[m
   option: [37m--backoff-base[m [33mDURATION[m
   env: [37mBACKOFF_BASE[m [33mDURATION[m
   config:
     [37mbackoff.base[m: # [32many of[m
+      [ [33mnull[m
+      , [33m<string>[m
+      , [33m<integer>[m # [32m64 bit signed integer[m
+      ]
+
+  [34mLongest wait between two attempts[m
+  option: [37m--backoff-max-delay[m [33mDURATION[m
+  env: [37mBACKOFF_MAX_DELAY[m [33mDURATION[m
+  config:
+    [37mbackoff.max-delay[m: # [32many of[m
+      [ [33mnull[m
+      , [33m<string>[m
+      , [33m<integer>[m # [32m64 bit signed integer[m
+      ]
+
+  [34mMost one call waits between its attempts in all[m
+  option: [37m--backoff-max-total-delay[m [33mDURATION[m
+  env: [37mBACKOFF_MAX_TOTAL_DELAY[m [33mDURATION[m
+  config:
+    [37mbackoff.max-total-delay[m: # [32many of[m
       [ [33mnull[m
       , [33m<string>[m
       , [33m<integer>[m # [32m64 bit signed integer[m
@@ -69,7 +89,9 @@
   [37m-h[m[36m|[m[37m--help[m                           [34mShow this help text[m                                                                             
   [37m--version[m                           [34mOutput version information[m                                                                      
   [37m--attempts-per-request[m              [34mRequests per call, retries included[m                                                             
-  [37m--backoff-base[m                      [34mBase delay of the backoff between attempts[m                                                      
+  [37m--backoff-base[m                      [34mBase of the random wait between attempts, doubled once per attempt[m                              
+  [37m--backoff-max-delay[m                 [34mLongest wait between two attempts[m                                                               
+  [37m--backoff-max-total-delay[m           [34mMost one call waits between its attempts in all[m                                                 
   [37m--circuit-breaker-failure-threshold[m [34mConsecutive failed requests that open the circuit breaker[m                                       
   [37m--circuit-breaker-reset-timeout[m     [34mHow long the circuit breaker stays open before a probe[m                                          
   [37m--failure-budget-failures[m           [34mFailed requests within the window that report a dependency as unwell[m                            
@@ -78,7 +100,9 @@
 
 [36mEnvironment Variables[m:
   [37mATTEMPTS_PER_REQUEST[m [33mCOUNT[m                [34mRequests per call, retries included[m                                                             
-  [37mBACKOFF_BASE[m [33mDURATION[m                     [34mBase delay of the backoff between attempts[m                                                      
+  [37mBACKOFF_BASE[m [33mDURATION[m                     [34mBase of the random wait between attempts, doubled once per attempt[m                              
+  [37mBACKOFF_MAX_DELAY[m [33mDURATION[m                [34mLongest wait between two attempts[m                                                               
+  [37mBACKOFF_MAX_TOTAL_DELAY[m [33mDURATION[m          [34mMost one call waits between its attempts in all[m                                                 
   [37mCIRCUIT_BREAKER_FAILURE_THRESHOLD[m [33mCOUNT[m   [34mConsecutive failed requests that open the circuit breaker[m                                       
   [37mCIRCUIT_BREAKER_RESET_TIMEOUT[m [33mDURATION[m    [34mHow long the circuit breaker stays open before a probe[m                                          
   [37mFAILURE_BUDGET_FAILURES[m [33mCOUNT[m             [34mFailed requests within the window that report a dependency as unwell[m                            
@@ -90,8 +114,22 @@
   [37mattempts-per-request[m:
     # [32mor null[m
     [33m<integer>[m # [32m64 bit unsigned integer[m
-  [34mBase delay of the backoff between attempts[m
+  [34mBase of the random wait between attempts, doubled once per attempt[m
   [37mbackoff.base[m:
+    # [32many of[m
+    [ [33mnull[m
+    , [33m<string>[m
+    , [33m<integer>[m # [32m64 bit signed integer[m
+    ]
+  [34mLongest wait between two attempts[m
+  [37mbackoff.max-delay[m:
+    # [32many of[m
+    [ [33mnull[m
+    , [33m<string>[m
+    , [33m<integer>[m # [32m64 bit signed integer[m
+    ]
+  [34mMost one call waits between its attempts in all[m
+  [37mbackoff.max-total-delay[m:
     # [32many of[m
     [ [33mnull[m
     , [33m<string>[m

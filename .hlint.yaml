@@ -171,7 +171,7 @@
     - name: div
       message: "Partial: fails on division by zero, overflows with minBound/-1."
       # It divides by nonzero constants only.
-      within: [Network.HTTP.Client.OptParse.Duration]
+      within: [Network.HTTP.Env.OptParse.Duration]
     - name: rem
       message: "Partial: fails on division by zero."
       within: []
@@ -258,7 +258,7 @@
     - name: fromIntegral
       message: "Polymorphic conversion can silently overflow or truncate. Use a monomorphic conversion."
       # The one module of monomorphic conversions, which everything else uses.
-      within: [Control.CircuitBreaker.Numeric]
+      within: [Network.HTTP.Env.Numeric]
 
     # Debugging leftovers.
     - name: trace
@@ -336,7 +336,7 @@
       within: []
     - name: realToFrac
       message: "Does unexpected things. See https://github.com/NorfairKing/haskell-WAT#real-double"
-      within: [Control.CircuitBreaker.Numeric]
+      within: [Network.HTTP.Env.Numeric]
     - name: "Data.Ratio.%"
       message: "Constructs rationals, which is either wrong or a bad idea."
       within: []
