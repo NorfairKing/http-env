@@ -42,7 +42,7 @@ library
   ghc-options: -Wall -Wincomplete-uni-patterns -Wincomplete-record-updates -Wpartial-fields -Widentities -Wredundant-constraints -Wcpp-undef -Wunused-packages
   build-depends:
       QuickCheck
-    , base >=4.7 && <5
+    , base >=4.20 && <5
     , containers
     , genvalidity
     , genvalidity-containers
@@ -83,7 +83,7 @@ test-suite http-env-test
       QuickCheck
     , aeson
     , autodocodec
-    , base >=4.7 && <5
+    , base >=4.20 && <5
     , bytestring
     , containers
     , genvalidity-sydtest

@@ -17,7 +17,6 @@ license-file: LICENSE
 extra-source-files:
 - LICENSE
 - CHANGELOG.md
-- CHANGELOG.md
 
 ghc-options:
 - -Wall
@@ -30,7 +29,7 @@ ghc-options:
 - -Wunused-packages
 
 dependencies:
-- base >= 4.7 && < 5
+- base >= 4.20 && < 5
 
 library:
   source-dirs: src

@@ -53,7 +53,7 @@ library
   ghc-options: -Wall -Wincomplete-uni-patterns -Wincomplete-record-updates -Wpartial-fields -Widentities -Wredundant-constraints -Wcpp-undef -Wunused-packages
   build-depends:
       autodocodec
-    , base >=4.7 && <5
+    , base >=4.20 && <5
     , bytestring
     , containers
     , deepseq

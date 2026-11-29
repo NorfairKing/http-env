@@ -19,7 +19,7 @@ import System.Metrics.Prometheus.MetricId (Labels, MetricId (MetricId), Name)
 -- the probe fails fast.
 httpEnvReportValue :: HttpEnvReport -> Double
 httpEnvReportValue report =
-  foldl'
+  foldr
     min
     1
     ( maybe [] (pure . circuitValue) (httpEnvReportCircuit report)

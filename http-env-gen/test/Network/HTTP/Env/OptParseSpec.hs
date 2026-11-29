@@ -99,6 +99,16 @@ spec = do
             case result of
               Left _ -> pure ()
               Right parsed -> expectationFailure (unwords ["expected it to be refused, but it parsed to", show parsed])
+    it "reads a count on the command line" $ do
+      result <- runParserOn allCapabilities Nothing (httpEnvOverridesParser noHttpEnvOverrides) (parseArgs ["--attempts-per-request", "3"]) EnvMap.empty Nothing
+      case result of
+        Left errors -> expectationFailure (show errors)
+        Right parsed -> httpEnvOverridesAttemptsPerRequest parsed `shouldBe` Just (Attempts 3)
+    it "says which count it cannot read" $ do
+      result <- runParserOn allCapabilities Nothing (httpEnvOverridesParser noHttpEnvOverrides) (parseArgs ["--attempts-per-request", "-1"]) EnvMap.empty Nothing
+      case result of
+        Left errors -> show errors `shouldSatisfy` isInfixOf "not a count: \\\"-1\\\""
+        Right parsed -> expectationFailure (show parsed)
     refusesOnTheCommandLine ["--attempts-per-request", "-1"]
     refusesOnTheCommandLine ["--circuit-breaker-failure-threshold", "-1"]
     refusesOnTheCommandLine ["--failure-budget-failures", "-1"]

@@ -42,16 +42,14 @@ spec = do
         limiters <- newKeyedLimiters 4500
         first <- keyedLimiter limiters key
         second <- keyedLimiter limiters key
-        (tokenLimiterLastServiced (requestLimiterTokenLimiter first) == tokenLimiterLastServiced (requestLimiterTokenLimiter second))
-          `shouldBe` True
+        (first == second) `shouldBe` True
 
     it "gives different keys different limiters" $
       forAllValid $ \(key :: Int) -> do
         limiters <- newKeyedLimiters 4500
         first <- keyedLimiter limiters key
         second <- keyedLimiter limiters (key + 1)
-        (tokenLimiterLastServiced (requestLimiterTokenLimiter first) == tokenLimiterLastServiced (requestLimiterTokenLimiter second))
-          `shouldBe` False
+        (first == second) `shouldBe` False
 
     it "keeps every key's limiter as the others are used" $
       forAllValid $ \(key :: Int) -> do
@@ -60,68 +58,51 @@ spec = do
         other <- keyedLimiter limiters (key + 1)
         oneAgain <- keyedLimiter limiters key
         otherAgain <- keyedLimiter limiters (key + 1)
-        (tokenLimiterLastServiced (requestLimiterTokenLimiter one) == tokenLimiterLastServiced (requestLimiterTokenLimiter oneAgain))
-          `shouldBe` True
-        (tokenLimiterLastServiced (requestLimiterTokenLimiter other) == tokenLimiterLastServiced (requestLimiterTokenLimiter otherAgain))
-          `shouldBe` True
+        (one == oneAgain, other == otherAgain) `shouldBe` (True, True)
 
     it "gives concurrent callers on one key the same limiter" $
       forAllValid $ \(key :: Int) -> do
         limiters <- newKeyedLimiters 4500
         gotten <- replicateConcurrently 16 (keyedLimiter limiters key)
-        case map (tokenLimiterLastServiced . requestLimiterTokenLimiter) gotten of
+        case gotten of
           [] -> expectationFailure "asked for no limiters"
-          firstVar : rest -> all (== firstVar) rest `shouldBe` True
+          firstLimiter : rest -> all (== firstLimiter) rest `shouldBe` True
+
+  describe "repaceRequestLimiter" $ do
+    it "paces at the new rate" $ do
+      limiter <- newRequestLimiter 4500
+      repaceRequestLimiter limiter 9000
+      tokenLimiter <- requestLimiterTokenLimiter limiter
+      tokenLimitConfigTokensPerSecond (tokenLimiterConfig tokenLimiter) `shouldBe` 9000
+
+    it "keeps the same bucket when the rate is the one it already paces at" $ do
+      limiter <- newRequestLimiter 9000
+      beforehand <- requestLimiterTokenLimiter limiter
+      repaceRequestLimiter limiter 9000
+      afterwards <- requestLimiterTokenLimiter limiter
+      (tokenLimiterLastServiced beforehand == tokenLimiterLastServiced afterwards) `shouldBe` True
 
   describe "observeRequestsPerHour" $ do
-    it "repaces a limiter that was already handed out" $
-      forAllValid $ \(key :: Int) -> do
-        limiters <- newKeyedLimiters 4500
-        limiter <- keyedLimiter limiters key
-        observeRequestsPerHour limiters key 9000
-        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
-          `shouldBe` 9000
     it "paces a key at what the dependency says it is allowed" $
       forAllValid $ \(key :: Int) ->
         forAllValid $ \(generated :: Count) -> do
           let allowed = 1 + min generated 99999
           limiters <- newKeyedLimiters 4500
           observeRequestsPerHour limiters key allowed
-          limiter <- keyedLimiter limiters key
-          tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
-            `shouldBe` allowed
+          tokenLimiter <- keyedLimiter limiters key >>= requestLimiterTokenLimiter
+          tokenLimitConfigTokensPerSecond (tokenLimiterConfig tokenLimiter) `shouldBe` allowed
 
-    it "replaces the rate a key was already paced at" $
+    it "repaces a limiter that was already handed out" $
       forAllValid $ \(key :: Int) -> do
         limiters <- newKeyedLimiters 4500
-        observeRequestsPerHour limiters key 9000
-        observeRequestsPerHour limiters key 12500
         limiter <- keyedLimiter limiters key
-        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
-          `shouldBe` 12500
-
-    it "keeps the same bucket when the dependency reports the rate it is already using" $
-      forAllValid $ \(key :: Int) -> do
-        limiters <- newKeyedLimiters 4500
         observeRequestsPerHour limiters key 9000
-        beforehand <- keyedLimiter limiters key
-        observeRequestsPerHour limiters key 9000
-        afterwards <- keyedLimiter limiters key
-        (tokenLimiterLastServiced (requestLimiterTokenLimiter beforehand) == tokenLimiterLastServiced (requestLimiterTokenLimiter afterwards))
-          `shouldBe` True
-
-    it "takes the dependency's word for a key that has no limiter yet" $
-      forAllValid $ \(key :: Int) -> do
-        limiters <- newKeyedLimiters 9000
-        observeRequestsPerHour limiters key 9000
-        limiter <- keyedLimiter limiters key
-        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
-          `shouldBe` 9000
+        tokenLimiter <- requestLimiterTokenLimiter limiter
+        tokenLimitConfigTokensPerSecond (tokenLimiterConfig tokenLimiter) `shouldBe` 9000
 
     it "paces no key but the one the dependency answered about" $
       forAllValid $ \(key :: Int) -> do
         limiters <- newKeyedLimiters 4500
         observeRequestsPerHour limiters key 12500
-        other <- keyedLimiter limiters (key + 1)
-        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter other))
-          `shouldBe` 4500
+        tokenLimiter <- keyedLimiter limiters (key + 1) >>= requestLimiterTokenLimiter
+        tokenLimitConfigTokensPerSecond (tokenLimiterConfig tokenLimiter) `shouldBe` 4500

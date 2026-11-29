@@ -15,9 +15,8 @@ module Network.HTTP.Env.Servant.Retry
     clientErrorMethod,
     clientMayRepeat,
     clientErrorNeverSent,
-
-    -- * Exported for testing
     scrubClientError,
+    renderClientErrorForLogging,
   )
 where
 
@@ -27,16 +26,18 @@ import Control.Monad
 import Control.Monad.IO.Class
 import Control.Monad.Logger.CallStack
 import Control.Retry
+import qualified Data.ByteString.Lazy as LB
 import Data.Foldable (toList)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TE
 import Network.HTTP.Client (HttpException (..), method)
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.CircuitBreaker.Retry (retryingWithCircuitBreaker)
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv)
 import Network.HTTP.Env.HttpClient.Retry
-import Network.HTTP.Env.LogPolicy (LogPolicy, scrubHeadersForLogging, scrubHttpException)
+import Network.HTTP.Env.LogPolicy (LogPolicy, loggedResponseBodyBytes, scrubHeadersForLogging, scrubHttpException, scrubQueryForLogging, withheldResponseBody)
 import Network.HTTP.Types (Method)
 import Network.HTTP.Types.Header (Header)
 import qualified Servant.Client as Oneshot
@@ -72,9 +73,24 @@ runClientMWithRetries' logPolicy mBreaker mBudget errorLogLevel runner policy re
     Left (CircuitBreakerErrorUnderlying err) -> do
       -- [ref:NoUnscrubbedClientError]
       let scrubbed = scrubClientError logPolicy err
-      logOther (errorLogLevel scrubbed) $ Text.pack $ unwords ["Servant request failed:", ppShow @Oneshot.ClientError scrubbed]
+      logOther (errorLogLevel scrubbed) $ Text.pack $ unwords ["Servant request failed:", renderClientErrorForLogging logPolicy scrubbed]
       pure $ Left $ CircuitBreakerErrorUnderlying scrubbed
     Right a -> pure $ Right a
+
+-- | A 'Oneshot.ClientError' scrubbed and rendered for a log line.
+-- A body that failed is cut to 'loggedResponseBodyBytes'; one that could not
+-- be read is withheld, since it may be a success that carries a credential.
+renderClientErrorForLogging :: LogPolicy -> Oneshot.ClientError -> String
+renderClientErrorForLogging policy err =
+  let withheld :: Core.ResponseF LB.ByteString -> Core.ResponseF LB.ByteString
+      withheld response = response {Core.responseBody = LB.fromStrict (TE.encodeUtf8 (Text.pack withheldResponseBody))}
+   in ppShow @Oneshot.ClientError $ case scrubClientError policy err of
+        Oneshot.FailureResponse request response ->
+          Oneshot.FailureResponse request (LB.take loggedResponseBodyBytes <$> response)
+        Oneshot.DecodeFailure msg response -> Oneshot.DecodeFailure msg (withheld response)
+        Oneshot.UnsupportedContentType mediaType response -> Oneshot.UnsupportedContentType mediaType (withheld response)
+        Oneshot.InvalidContentTypeHeader response -> Oneshot.InvalidContentTypeHeader (withheld response)
+        Oneshot.ConnectionError e -> Oneshot.ConnectionError e
 
 -- | A 'Oneshot.ClientError' with every request and response in it scrubbed.
 -- A connection failure carries a second copy of the request.
@@ -92,7 +108,10 @@ scrubClientError policy = \case
 
 scrubRequest :: LogPolicy -> Core.RequestF body path -> Core.RequestF body path
 scrubRequest policy request =
-  request {Core.requestHeaders = scrubHeaderSeq policy (Core.requestHeaders request)}
+  request
+    { Core.requestHeaders = scrubHeaderSeq policy (Core.requestHeaders request),
+      Core.requestQueryString = Seq.fromList (scrubQueryForLogging policy (toList (Core.requestQueryString request)))
+    }
 
 scrubResponse :: LogPolicy -> Core.ResponseF body -> Core.ResponseF body
 scrubResponse policy response =
@@ -111,7 +130,7 @@ scrubConnectionException policy e = case fromException e of
 describeClientFault :: LogPolicy -> Either Oneshot.ClientError a -> Maybe String
 describeClientFault logPolicy = \case
   Left err
-    | shouldRetryClientError err -> Just (ppShow @Oneshot.ClientError (scrubClientError logPolicy err))
+    | shouldRetryClientError err -> Just (renderClientErrorForLogging logPolicy err)
     | otherwise -> Nothing
   Right _ -> Nothing
 

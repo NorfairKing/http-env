@@ -23,7 +23,7 @@ import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.CircuitBreaker.Retry (liftRetryPolicy)
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, peekFailureBudget)
-import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError, HttpEnvReport (..), httpEnvError)
+import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError, HttpEnvReport (..), httpEnvError, unlessRejecting)
 import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy (LogPolicy)
 import Network.HTTP.Env.Pacing (RequestLimiter, waitForRequest)
@@ -82,7 +82,7 @@ callClientWith ::
   ClientEnv ->
   Servant.ClientM a ->
   m (Either (HttpEnvError Servant.ClientError) a)
-callClientWith repeatable env func = do
+callClientWith repeatable env func = unlessRejecting (clientEnvCircuitBreaker env) $ do
   forM_ (clientEnvRequestLimiter env) waitForRequest
   let policy = liftRetryPolicy (clientEnvRetryPolicy env)
   result <- runClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy repeatable func (clientEnvBase env)
@@ -103,7 +103,7 @@ callStreamingClientWith ::
   ClientEnv ->
   Streaming.ClientM a ->
   m (Either (HttpEnvError Servant.ClientError) a)
-callStreamingClientWith repeatable env func = do
+callStreamingClientWith repeatable env func = unlessRejecting (clientEnvCircuitBreaker env) $ do
   forM_ (clientEnvRequestLimiter env) waitForRequest
   let policy = liftRetryPolicy (clientEnvRetryPolicy env)
   result <- runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy repeatable func (clientEnvBase env)

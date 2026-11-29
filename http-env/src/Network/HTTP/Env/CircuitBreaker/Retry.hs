@@ -26,7 +26,7 @@ import Data.Validity
 import GHC.Generics (Generic)
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, recordFailureNow)
-import Network.HTTP.Env.Numeric (wordToInt)
+import Network.HTTP.Env.Numeric (wordToIntSaturating)
 
 -- | Retry faulty results that may be sent again, running each attempt through
 -- the breaker.
@@ -104,7 +104,7 @@ defaultAttempts = Attempts 4
 -- | A retry policy that makes exactly this many requests.
 limitAttempts :: (Monad m) => Attempts -> RetryPolicyM m
 -- Subtracted in 'Int' so that zero cannot wrap the 'Word' into a huge budget.
-limitAttempts (Attempts n) = limitRetries (wordToInt n - 1)
+limitAttempts (Attempts n) = limitRetries (wordToIntSaturating n - 1)
 
 -- | Retry only while the breaker still takes traffic.
 -- Reading the breaker makes its threshold a budget shared between calls.

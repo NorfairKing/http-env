@@ -7,6 +7,7 @@ module Network.HTTP.Env.HttpClient
     withRequestLimiter,
     httpCall,
     httpCallWith,
+    unlessRejecting,
     HttpEnvError (..),
     httpEnvError,
     httpEnvErrorCircuitBreakerError,
@@ -71,7 +72,7 @@ httpCallWith ::
   HttpEnv ->
   Request ->
   m (Either (HttpEnvError HttpException) (Response LB.ByteString))
-httpCallWith repeatable env request = do
+httpCallWith repeatable env request = unlessRejecting (httpEnvCircuitBreaker env) $ do
   forM_ (httpEnvRequestLimiter env) waitForRequest
   let policy = liftRetryPolicy (httpEnvRetryPolicy env)
   result <- httpLbsWithRetry (httpEnvLogPolicy env) (httpEnvCircuitBreaker env) (httpEnvFailureBudget env) policy repeatable request (httpEnvManager env)
@@ -82,6 +83,21 @@ httpCallWith repeatable env request = do
       case httpEnvRateLimitHeaders env >>= \convention -> responseRateLimitWait convention now response of
         Just quotaWait -> Left (HttpEnvErrorRateLimited quotaWait (responseAsHttpException (httpEnvLogPolicy env) request response))
         Nothing -> Right response
+
+-- | Answer at once while the breaker rejects, rather than wait on a limiter
+-- for a call it would reject.
+unlessRejecting ::
+  (MonadIO m) =>
+  Maybe CircuitBreakerEnv ->
+  m (Either (HttpEnvError e) a) ->
+  m (Either (HttpEnvError e) a)
+unlessRejecting mBreaker call = do
+  circuit <- traverse peekCircuitBreaker mBreaker
+  case circuit of
+    Just CircuitReportRejecting -> pure (Left HttpEnvErrorCircuitOpen)
+    Just CircuitReportProbing -> call
+    Just CircuitReportClosed -> call
+    Nothing -> call
 
 -- | How a call through an env failed.
 data HttpEnvError e

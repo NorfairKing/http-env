@@ -8,6 +8,14 @@ import Test.Syd
 
 spec :: Spec
 spec = do
+  describe "integerToCount" $ do
+    it "reads every count from zero to the largest Int" $
+      map integerToCount [0, 1, toInteger (maxBound :: Int)]
+        `shouldBe` [Just 0, Just 1, Just 9223372036854775807]
+    it "reads nothing below zero or above the largest Int" $
+      map integerToCount [-1, toInteger (maxBound :: Int) + 1]
+        `shouldBe` [Nothing, Nothing]
+
   describe "nominalDiffTimeToNanos" $ do
     it "rounds to the nearest nanosecond" $
       nominalDiffTimeToNanos 1.0000000016 `shouldBe` 1_000_000_002

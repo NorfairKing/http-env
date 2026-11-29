@@ -26,11 +26,10 @@ ghc-options:
 extra-source-files:
 - LICENSE
 - CHANGELOG.md
-- CHANGELOG.md
 - test_resources/**/*
 
 dependencies:
-- base >= 4.7 && < 5
+- base >= 4.20 && < 5
 
 library:
   source-dirs: src

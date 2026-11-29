@@ -46,6 +46,7 @@ spec = do
     genValidSpec @CircuitBreakerSettings
     genValidSpec @CircuitState
     genValidSpec @Outcome
+    genValidSpec @Admission
     genValidSpec @Decision
     genValidSpec @CircuitReport
     genValidSpec @(CircuitBreakerError Bool)
@@ -61,15 +62,15 @@ spec = do
       let limits = circuitBreakerLimits defaultCircuitBreakerSettings {circuitBreakerSettingsResetTimeout = 18446744073.709551616}
        in fst (decide limits 2_000_000_000 (CircuitStateOpen 1_000_000_000)) `shouldBe` DecisionReject
     it "admits and leaves the state unchanged when closed" $
-      decide (circuitBreakerLimits settings) t0 (CircuitStateClosed 1) `shouldBe` (DecisionAllow, CircuitStateClosed 1)
+      decide (circuitBreakerLimits settings) t0 (CircuitStateClosed 1) `shouldBe` (DecisionAllow AdmissionClosed, CircuitStateClosed 1)
     it "rejects while a fresh probe is in flight (half-open)" $
       decide (circuitBreakerLimits settings) t0 (CircuitStateHalfOpen t0) `shouldBe` (DecisionReject, CircuitStateHalfOpen t0)
     it "admits a fresh probe once a half-open has been stale for the reset timeout" $
-      decide (circuitBreakerLimits settings) (t0 + seconds 30) (CircuitStateHalfOpen t0) `shouldBe` (DecisionAllow, CircuitStateHalfOpen (t0 + seconds 30))
+      decide (circuitBreakerLimits settings) (t0 + seconds 30) (CircuitStateHalfOpen t0) `shouldBe` (DecisionAllow (AdmissionProbe (t0 + seconds 30)), CircuitStateHalfOpen (t0 + seconds 30))
     it "rejects while open, before the reset timeout" $
       decide (circuitBreakerLimits settings) (t0 + seconds 29) (CircuitStateOpen t0) `shouldBe` (DecisionReject, CircuitStateOpen t0)
     it "admits a probe once the reset timeout has elapsed" $
-      decide (circuitBreakerLimits settings) (t0 + seconds 30) (CircuitStateOpen t0) `shouldBe` (DecisionAllow, CircuitStateHalfOpen (t0 + seconds 30))
+      decide (circuitBreakerLimits settings) (t0 + seconds 30) (CircuitStateOpen t0) `shouldBe` (DecisionAllow (AdmissionProbe (t0 + seconds 30)), CircuitStateHalfOpen (t0 + seconds 30))
     it "rejects while open when the stamp is later than the time it is given" $
       decide (circuitBreakerLimits settings) t0 (CircuitStateOpen (t0 + seconds 1)) `shouldBe` (DecisionReject, CircuitStateOpen (t0 + seconds 1))
     it "rejects at the moment it opened, however short the reset timeout" $
@@ -80,24 +81,34 @@ spec = do
         `shouldBe` (DecisionReject, CircuitStateOpen t0)
 
   describe "recordOutcome" $ do
+    it "ignores a call admitted before the probe while half-open" $
+      map
+        (\outcome -> recordOutcome (circuitBreakerLimits settings) (t0 + seconds 1) AdmissionClosed outcome (CircuitStateHalfOpen t0))
+        [OutcomeCircuitShouldStayClosed, OutcomeCircuitShouldOpen]
+        `shouldBe` [CircuitStateHalfOpen t0, CircuitStateHalfOpen t0]
+    it "ignores a stale probe while half-open" $
+      map
+        (\outcome -> recordOutcome (circuitBreakerLimits settings) (t0 + seconds 1) (AdmissionProbe (t0 - 1)) outcome (CircuitStateHalfOpen t0))
+        [OutcomeCircuitShouldStayClosed, OutcomeCircuitShouldOpen]
+        `shouldBe` [CircuitStateHalfOpen t0, CircuitStateHalfOpen t0]
     it "lets a probe's success close the breaker after an older call failed late" $
       let limits = circuitBreakerLimits defaultCircuitBreakerSettings
-       in recordOutcome limits 3 OutcomeCircuitShouldStayClosed (recordOutcome limits 2 OutcomeCircuitShouldOpen (CircuitStateHalfOpen 1))
+       in recordOutcome limits 3 (AdmissionProbe 1) OutcomeCircuitShouldStayClosed (recordOutcome limits 2 AdmissionClosed OutcomeCircuitShouldOpen (CircuitStateHalfOpen 1))
             `shouldBe` CircuitStateClosed 0
     it "clears the failure count on success" $
-      recordOutcome (circuitBreakerLimits settings) t0 OutcomeCircuitShouldStayClosed (CircuitStateClosed 2) `shouldBe` CircuitStateClosed 0
+      recordOutcome (circuitBreakerLimits settings) t0 AdmissionClosed OutcomeCircuitShouldStayClosed (CircuitStateClosed 2) `shouldBe` CircuitStateClosed 0
     it "increments the failure count below the threshold" $
-      recordOutcome (circuitBreakerLimits settings) t0 OutcomeCircuitShouldOpen (CircuitStateClosed 1) `shouldBe` CircuitStateClosed 2
+      recordOutcome (circuitBreakerLimits settings) t0 AdmissionClosed OutcomeCircuitShouldOpen (CircuitStateClosed 1) `shouldBe` CircuitStateClosed 2
     it "opens once the failure count reaches the threshold" $
-      recordOutcome (circuitBreakerLimits settings) t0 OutcomeCircuitShouldOpen (CircuitStateClosed 2) `shouldBe` CircuitStateOpen t0
+      recordOutcome (circuitBreakerLimits settings) t0 AdmissionClosed OutcomeCircuitShouldOpen (CircuitStateClosed 2) `shouldBe` CircuitStateOpen t0
     it "closes when the half-open probe succeeds" $
-      recordOutcome (circuitBreakerLimits settings) t0 OutcomeCircuitShouldStayClosed (CircuitStateHalfOpen t0) `shouldBe` CircuitStateClosed 0
+      recordOutcome (circuitBreakerLimits settings) t0 (AdmissionProbe t0) OutcomeCircuitShouldStayClosed (CircuitStateHalfOpen t0) `shouldBe` CircuitStateClosed 0
     it "re-opens when the half-open probe fails" $
-      recordOutcome (circuitBreakerLimits settings) t0 OutcomeCircuitShouldOpen (CircuitStateHalfOpen t0) `shouldBe` CircuitStateOpen t0
+      recordOutcome (circuitBreakerLimits settings) t0 (AdmissionProbe t0) OutcomeCircuitShouldOpen (CircuitStateHalfOpen t0) `shouldBe` CircuitStateOpen t0
     it "leaves an already-open circuit open on a late success" $
-      recordOutcome (circuitBreakerLimits settings) (t0 + seconds 5) OutcomeCircuitShouldStayClosed (CircuitStateOpen t0) `shouldBe` CircuitStateOpen t0
+      recordOutcome (circuitBreakerLimits settings) (t0 + seconds 5) AdmissionClosed OutcomeCircuitShouldStayClosed (CircuitStateOpen t0) `shouldBe` CircuitStateOpen t0
     it "leaves an already-open circuit open on a late failure" $
-      recordOutcome (circuitBreakerLimits settings) (t0 + seconds 5) OutcomeCircuitShouldOpen (CircuitStateOpen t0) `shouldBe` CircuitStateOpen t0
+      recordOutcome (circuitBreakerLimits settings) (t0 + seconds 5) AdmissionClosed OutcomeCircuitShouldOpen (CircuitStateOpen t0) `shouldBe` CircuitStateOpen t0
 
   describe "circuitReport" $ do
     it "is closed when a closed circuit has nothing against it" $

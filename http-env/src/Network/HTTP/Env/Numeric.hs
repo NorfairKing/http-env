@@ -5,6 +5,8 @@
 -- Assumes a 64-bit platform, where an 'Int' holds every 'Word' and 'Int64'.
 module Network.HTTP.Env.Numeric
   ( wordToInt,
+    wordToIntSaturating,
+    integerToCount,
     intToWord,
     int64ToInt,
     intToNominalDiffTime,
@@ -24,6 +26,17 @@ import Data.Word (Word64)
 -- | Assumes a 64-bit platform.
 wordToInt :: Word -> Int
 wordToInt = fromIntegral
+
+-- | Held at the largest 'Int'.
+wordToIntSaturating :: Word -> Int
+wordToIntSaturating w = fromIntegral (min w (fromIntegral (maxBound :: Int)))
+
+-- | A count no larger than an 'Int' can hold, so that it can be used as one.
+integerToCount :: Integer -> Maybe Word
+integerToCount n =
+  if n >= 0 && n <= toInteger (maxBound :: Int)
+    then Just (fromInteger n)
+    else Nothing
 
 -- | Wraps a negative 'Int'.
 intToWord :: Int -> Word

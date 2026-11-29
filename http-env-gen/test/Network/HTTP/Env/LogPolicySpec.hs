@@ -152,7 +152,14 @@ spec = do
             "X-Forwarded-Proto",
             "X-Forwarded-Server",
             "X-Real-IP",
-            "X-Request-ID",
+            "X-Request-ID"
+          ]
+
+  describe "quotaHeaders" $ do
+    it "names exactly the headers a spent quota is read from" $
+      quotaHeaders
+        `shouldBe` Set.fromList
+          [ "Retry-After",
             "X-RateLimit-Limit",
             "X-RateLimit-Remaining",
             "X-RateLimit-Reset",
@@ -164,6 +171,12 @@ spec = do
             "RateLimit-Remaining",
             "RateLimit-Reset"
           ]
+    it "is logged by a policy that logs nothing else" $
+      map (headerLogPolicy defaultLogPolicy {logPolicyHeadersToLog = Set.empty}) (Set.toList quotaHeaders)
+        `shouldBe` map (const HeaderLogPolicyLogValue) (Set.toList quotaHeaders)
+    it "is still redacted by a policy that redacts it" $
+      headerLogPolicy defaultLogPolicy {logPolicyHeadersToRedact = Set.singleton "Retry-After"} "Retry-After"
+        `shouldBe` HeaderLogPolicyRedactValue
 
   describe "defaultParamsToLog" $
     it "names exactly the OAuth2 parameters that carry no credential" $
@@ -219,6 +232,23 @@ spec = do
           ]
 
   describe "scrubHttpException" $ do
+    it "scrubs every response of a redirect loop, and keeps them all" $ do
+      let response =
+            Response
+              { responseStatus = status500,
+                responseVersion = http11,
+                responseHeaders = [("Set-Cookie", "session=hunter2"), ("Location", "/")],
+                responseBody = LB.empty,
+                responseCookieJar = mempty,
+                responseClose' = ResponseClose (pure ()),
+                responseOriginalRequest = defaultRequest,
+                responseEarlyHints = []
+              }
+      case scrubHttpException apiKeyPolicy (HttpExceptionRequest defaultRequest (TooManyRedirects [response, response])) of
+        HttpExceptionRequest _ (TooManyRedirects scrubbed) ->
+          map responseHeaders scrubbed `shouldBe` replicate 2 [("Set-Cookie", "<REDACTED>"), ("Location", "/")]
+        _ -> expectationFailure "expected the redirects"
+
     it "redacts the secret header on the request it carries" $ do
       let request =
             defaultRequest

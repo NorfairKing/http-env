@@ -22,7 +22,7 @@ import qualified Network.HTTP.Client as HTTP
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy
-import Network.HTTP.Env.Servant.Retry (clientErrorMethod, clientErrorNeverSent, clientMayRepeat, describeClientFault, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
+import Network.HTTP.Env.Servant.Retry (clientErrorMethod, clientErrorNeverSent, clientMayRepeat, describeClientFault, renderClientErrorForLogging, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
 import Network.HTTP.Types
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
@@ -135,6 +135,20 @@ spec = do
               responseHttpVersion = http11,
               responseBody = ""
             }
+
+  describe "renderClientErrorForLogging" $ do
+    let readable =
+          Response
+            { responseStatusCode = status200,
+              responseHeaders = mempty,
+              responseHttpVersion = http11,
+              responseBody = "bodysecretvalue"
+            }
+    it "withholds a body whose content type it could not use" $
+      map
+        (Text.isInfixOf "bodysecretvalue" . Text.pack . renderClientErrorForLogging defaultLogPolicy)
+        [UnsupportedContentType "text/plain" readable, InvalidContentTypeHeader readable]
+        `shouldBe` [False, False]
 
   describe "what runClientMWithRetries logs and returns" $ do
     let runAgainst :: Status -> LB.ByteString -> Oneshot.ClientM Int -> IO (Either (CircuitBreakerError ClientError) Int, [Text])

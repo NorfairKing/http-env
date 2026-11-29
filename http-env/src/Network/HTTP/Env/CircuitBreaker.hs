@@ -14,6 +14,7 @@ module Network.HTTP.Env.CircuitBreaker
     -- * State machine (pure)
     CircuitState (..),
     Outcome (..),
+    Admission (..),
     Decision (..),
     CircuitReport (..),
     decide,
@@ -110,9 +111,20 @@ data Outcome
 
 instance Validity Outcome
 
+-- | What a call was admitted as, so that only the probe decides a half-open
+-- circuit.
+data Admission
+  = -- | While closed.
+    AdmissionClosed
+  | -- | As the probe started at the carried time.
+    AdmissionProbe !Word64
+  deriving (Show, Eq, Generic)
+
+instance Validity Admission
+
 -- | Whether to run a call.
 data Decision
-  = DecisionAllow
+  = DecisionAllow !Admission
   | DecisionReject
   deriving (Show, Eq, Generic)
 
@@ -142,12 +154,12 @@ instance (Validity e) => Validity (CircuitBreakerError e)
 -- | Whether to admit a call, and the state to store before running it.
 decide :: CircuitBreakerLimits -> Word64 -> CircuitState -> (Decision, CircuitState)
 decide limits now = \case
-  CircuitStateClosed n -> (DecisionAllow, CircuitStateClosed n)
+  CircuitStateClosed n -> (DecisionAllow AdmissionClosed, CircuitStateClosed n)
   CircuitStateHalfOpen startedAt
-    | expired startedAt -> (DecisionAllow, CircuitStateHalfOpen now)
+    | expired startedAt -> (DecisionAllow (AdmissionProbe now), CircuitStateHalfOpen now)
     | otherwise -> (DecisionReject, CircuitStateHalfOpen startedAt)
   CircuitStateOpen openedAt
-    | expired openedAt -> (DecisionAllow, CircuitStateHalfOpen now)
+    | expired openedAt -> (DecisionAllow (AdmissionProbe now), CircuitStateHalfOpen now)
     | otherwise -> (DecisionReject, CircuitStateOpen openedAt)
   where
     -- Compared as integers, because a concurrent caller can stamp 't' after
@@ -157,8 +169,8 @@ decide limits now = \case
     resetNanos = circuitBreakerLimitsResetTimeoutNanos limits
 
 -- | Fold the outcome of an admitted call into the state.
-recordOutcome :: CircuitBreakerLimits -> Word64 -> Outcome -> CircuitState -> CircuitState
-recordOutcome limits now outcome = \case
+recordOutcome :: CircuitBreakerLimits -> Word64 -> Admission -> Outcome -> CircuitState -> CircuitState
+recordOutcome limits now admission outcome = \case
   CircuitStateClosed n -> case outcome of
     OutcomeCircuitShouldStayClosed -> CircuitStateClosed 0
     OutcomeCircuitShouldOpen ->
@@ -166,10 +178,15 @@ recordOutcome limits now outcome = \case
        in if n' >= circuitBreakerLimitsFailureThreshold limits
             then CircuitStateOpen now
             else CircuitStateClosed n'
-  CircuitStateHalfOpen _ -> case outcome of
-    OutcomeCircuitShouldStayClosed -> CircuitStateClosed 0
-    OutcomeCircuitShouldOpen -> CircuitStateOpen now
-  -- No call is admitted while open, so this stays open rather than resetting.
+  CircuitStateHalfOpen startedAt -> case admission of
+    AdmissionProbe probeStartedAt
+      | probeStartedAt == startedAt -> case outcome of
+          OutcomeCircuitShouldStayClosed -> CircuitStateClosed 0
+          OutcomeCircuitShouldOpen -> CircuitStateOpen now
+    -- A call admitted before the probe, or a stale probe, says nothing about it.
+    AdmissionProbe _ -> CircuitStateHalfOpen startedAt
+    AdmissionClosed -> CircuitStateHalfOpen startedAt
+  -- Only calls admitted before it opened, or a stale probe, finish while open.
   CircuitStateOpen openedAt -> CircuitStateOpen openedAt
 
 -- | What to report about a circuit in this state at this time.
@@ -179,7 +196,7 @@ circuitReport limits now = \case
   CircuitStateHalfOpen _ -> CircuitReportProbing
   CircuitStateOpen openedAt ->
     case decide limits now (CircuitStateOpen openedAt) of
-      (DecisionAllow, _) -> CircuitReportProbing
+      (DecisionAllow _, _) -> CircuitReportProbing
       (DecisionReject, _) -> CircuitReportRejecting
 
 -- | A breaker's settings in the units its state machine compares.
@@ -252,12 +269,12 @@ admit env = do
 
 -- | Atomically fold an outcome into the state, logging opening and closing.
 -- A failed probe re-opening is not logged: it is the same outage.
-recordCurrent :: (MonadIO m) => CircuitBreakerEnv -> Outcome -> m ()
-recordCurrent env outcome = do
+recordCurrent :: (MonadIO m) => CircuitBreakerEnv -> Admission -> Outcome -> m ()
+recordCurrent env admission outcome = do
   now <- liftIO getMonotonicTimeNSec
   (old, new) <- atomically $ do
     old <- readTVar (circuitBreakerEnvState env)
-    let !new = recordOutcome (circuitBreakerEnvLimits env) now outcome old
+    let !new = recordOutcome (circuitBreakerEnvLimits env) now admission outcome old
     writeTVar (circuitBreakerEnvState env) new
     pure (old, new)
   when (isClosed old && not (isClosed new)) $
@@ -283,7 +300,7 @@ guardCircuitBreaker ::
 guardCircuitBreaker env classify action =
   admit env >>= \case
     DecisionReject -> pure (Left CircuitBreakerErrorOpen)
-    DecisionAllow -> do
+    DecisionAllow admission -> do
       res <- action
-      recordCurrent env (classify res)
+      recordCurrent env admission (classify res)
       pure (left CircuitBreakerErrorUnderlying res)

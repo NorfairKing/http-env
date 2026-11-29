@@ -41,10 +41,11 @@ import Network.HTTP.Env.CircuitBreaker.Retry (Attempts (..), defaultAttempts, li
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient (HttpEnv (..))
 import Network.HTTP.Env.LogPolicy (LogPolicy)
-import Network.HTTP.Env.Numeric (nominalDiffTimeToMicros)
+import Network.HTTP.Env.Numeric (integerToCount, nominalDiffTimeToMicros)
 import Network.HTTP.Env.OptParse.Duration (Duration (..), parseDuration, renderDurationParseError)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders, parseRateLimitHeaders, renderRateLimitHeaders)
 import OptEnvConf
+import Text.Read (readMaybe)
 
 -- | Everything about how one dependency is called that an operator may tune.
 data HttpEnvSettings = HttpEnvSettings
@@ -82,8 +83,8 @@ defaultHttpEnvSettings =
 
 -- | How long to wait between the attempts of one call.
 data BackoffSettings = BackoffSettings
-  { -- | A full-jitter wait: a random time up to the base doubled once per
-    -- attempt so far.
+  { -- | A full-jitter wait: a random time between half and all of the base
+    -- doubled once per attempt so far.
     backoffSettingsBase :: !NominalDiffTime,
     -- | The longest any one wait may be.
     backoffSettingsMaxDelay :: !NominalDiffTime,
@@ -348,7 +349,7 @@ httpEnvOverridesParser
             (unAttempts <$> attempts)
             (\n -> if n >= 1 then Right (Attempts n) else Left HttpEnvOverridesErrorNoAttempts)
             [ help "Requests per call, retries included",
-              reader auto,
+              reader countReader,
               name "attempts-per-request",
               metavar "COUNT"
             ]
@@ -378,7 +379,7 @@ httpEnvOverridesParser
                   threshold
                   (\n -> if n >= 1 then Right n else Left HttpEnvOverridesErrorNoFailureThreshold)
                   [ help "Consecutive failed requests that open the circuit breaker",
-                    reader auto,
+                    reader countReader,
                     name "failure-threshold",
                     metavar "COUNT"
                   ]
@@ -395,7 +396,7 @@ httpEnvOverridesParser
                   failures
                   (\n -> if n >= 1 then Right n else Left HttpEnvOverridesErrorNoFailures)
                   [ help "Failed requests within the window that report a dependency as unwell",
-                    reader auto,
+                    reader countReader,
                     name "failures",
                     metavar "COUNT"
                   ]
@@ -406,6 +407,13 @@ httpEnvOverridesParser
                   "window"
             )
           <*> rateLimitHeadersField rateLimitHeaders
+
+-- | A whole number that fits in an 'Int'.
+countReader :: Reader Word
+countReader = eitherReader $ \s ->
+  case readMaybe s >>= integerToCount of
+    Just n -> Right n
+    Nothing -> Left (unwords ["not a count:", show s])
 
 -- | @rate-limit-headers@: @none@ or one of 'renderRateLimitHeaders'.
 rateLimitHeadersField :: Maybe (Maybe RateLimitHeaders) -> Parser (Maybe (Maybe RateLimitHeaders))

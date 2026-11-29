@@ -5,6 +5,7 @@ module Network.HTTP.Env.Pacing
     newRequestLimiter,
     waitForRequest,
     requestLimiterTokenLimiter,
+    repaceRequestLimiter,
     KeyedLimiters,
     newKeyedLimiters,
     keyedLimiter,
@@ -29,20 +30,37 @@ import UnliftIO
 
 -- | A token limiter that one request debits a request's worth of tokens
 -- from, so that its rate is in requests per hour.
-newtype RequestLimiter = RequestLimiter TokenLimiter
+-- Repacing it repaces every holder, such as an env it was handed to.
+newtype RequestLimiter = RequestLimiter (TVar TokenLimiter)
+  deriving (Eq)
 
 -- | A full limiter that refills at the given number of requests per hour.
 newRequestLimiter :: (MonadIO m) => Count -> m RequestLimiter
-newRequestLimiter requestsPerHour =
-  liftIO (RequestLimiter <$> makeTokenLimiter (requestsPerHourConfig requestsPerHour))
+newRequestLimiter requestsPerHour = liftIO $ do
+  limiter <- makeTokenLimiter (requestsPerHourConfig requestsPerHour)
+  RequestLimiter <$> newTVarIO limiter
 
 -- | Wait until one more request may go; how long it waited, if at all.
 waitForRequest :: (MonadIO m) => RequestLimiter -> m (Maybe MonotonicDiffNanos)
-waitForRequest (RequestLimiter limiter) = liftIO (waitDebit limiter requestTokenCost)
+waitForRequest (RequestLimiter var) = liftIO $ do
+  limiter <- readTVarIO var
+  waitDebit limiter requestTokenCost
 
--- | The token limiter underneath, to inspect.
-requestLimiterTokenLimiter :: RequestLimiter -> TokenLimiter
-requestLimiterTokenLimiter (RequestLimiter limiter) = limiter
+-- | The token limiter underneath now, to inspect.
+requestLimiterTokenLimiter :: (MonadIO m) => RequestLimiter -> m TokenLimiter
+requestLimiterTokenLimiter (RequestLimiter var) = readTVarIO var
+
+-- | Pace at a new number of requests per hour, starting full.
+-- Nothing changes when the rate is the one already paced at, so that
+-- repeating it does not refill the bucket.
+repaceRequestLimiter :: (MonadIO m) => RequestLimiter -> Count -> m ()
+repaceRequestLimiter (RequestLimiter var) requestsPerHour = liftIO $ do
+  fresh <- makeTokenLimiter (requestsPerHourConfig requestsPerHour)
+  let pacedAt :: TokenLimiter -> Count
+      pacedAt = tokenLimitConfigTokensPerSecond . tokenLimiterConfig
+  atomically $ do
+    current <- readTVar var
+    when (pacedAt current /= pacedAt fresh) $ writeTVar var fresh
 
 -- | A token limiter per key, made on first use.
 data KeyedLimiters k = KeyedLimiters
@@ -75,20 +93,11 @@ keyedLimiter limiters key = liftIO $ do
         pure fresh
 
 -- | Take the dependency's word for what a key is allowed, such as
--- 'Network.HTTP.Env.RateLimit.rateLimitLimit'.
---
--- The limiter is replaced only when the rate differs, so that repeating what
--- it already knew does not refill its bucket.
+-- 'Network.HTTP.Env.RateLimit.rateLimitLimit', with 'repaceRequestLimiter'.
 observeRequestsPerHour :: (MonadIO m, Hashable k) => KeyedLimiters k -> k -> Count -> m ()
-observeRequestsPerHour limiters key requestsPerHour = liftIO $ do
-  let limiterMap = keyedLimitersMap limiters
-  fresh <- newRequestLimiter requestsPerHour
-  atomically $ do
-    existing <- StmMap.lookup key limiterMap
-    let pacedAt :: RequestLimiter -> Count
-        pacedAt = tokenLimitConfigTokensPerSecond . tokenLimiterConfig . requestLimiterTokenLimiter
-    when (fmap pacedAt existing /= Just (pacedAt fresh)) $
-      StmMap.insert fresh key limiterMap
+observeRequestsPerHour limiters key requestsPerHour = do
+  limiter <- keyedLimiter limiters key
+  repaceRequestLimiter limiter requestsPerHour
 
 -- | A limiter that refills at the given number of requests per hour, starting
 -- full with a burst of fifty.

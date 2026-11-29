@@ -24,7 +24,7 @@ import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient
 import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy
-import Network.HTTP.Env.Pacing (newRequestLimiter)
+import Network.HTTP.Env.Pacing (newRequestLimiter, waitForRequest)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..), rateLimitMinimumWait)
 import Network.HTTP.Env.Servant.Client
 import Network.HTTP.Types (Header, Status, status200, status403, status404, status429, status503)
@@ -203,6 +203,18 @@ spec = do
         (_, logs) <- runWriterLoggingT (callClient (servantClientEnv httpEnv baseUrl (const LevelDebug)) numberClient)
         [level | (_, _, level, _) <- logs] `shouldBe` [LevelDebug]
 
+    it "answers that the breaker is open without waiting for the request limiter" $
+      withServer status200 $ \served baseUrl -> do
+        httpEnv <- newEnv 1 0
+        _ <- runNoLoggingT (callClient (servantClientEnv httpEnv {httpEnvRetryPolicy = limitRetries 0} (BaseUrl Http "127.0.0.1" 1 "") (const LevelError)) numberClient)
+        limiter <- newRequestLimiter 1
+        replicateM_ 50 (waitForRequest limiter)
+        result <- timeout 200000 (runNoLoggingT (callClient (servantClientEnv (withRequestLimiter limiter httpEnv) baseUrl (const LevelError)) numberClient))
+        case result of
+          Just (Left HttpEnvErrorCircuitOpen) -> pure ()
+          _ -> expectationFailure "expected the breaker to answer at once"
+        readIORef served `shouldReturn` 0
+
     it "waits on the http env's token limiter" $
       withServer status200 $ \served baseUrl -> do
         httpEnv <- newEnv 5 0
@@ -304,6 +316,18 @@ spec = do
         httpEnv <- newEnv 5 0
         (_, logs) <- runWriterLoggingT (callStreamingClient (servantClientEnv httpEnv baseUrl (const LevelDebug)) streamingNumberClient)
         [level | (_, _, level, _) <- logs] `shouldBe` [LevelDebug]
+
+    it "answers that the breaker is open without waiting for the request limiter" $
+      withServer status200 $ \served baseUrl -> do
+        httpEnv <- newEnv 1 0
+        _ <- runNoLoggingT (callStreamingClient (servantClientEnv httpEnv {httpEnvRetryPolicy = limitRetries 0} (BaseUrl Http "127.0.0.1" 1 "") (const LevelError)) streamingNumberClient)
+        limiter <- newRequestLimiter 1
+        replicateM_ 50 (waitForRequest limiter)
+        result <- timeout 200000 (runNoLoggingT (callStreamingClient (servantClientEnv (withRequestLimiter limiter httpEnv) baseUrl (const LevelError)) streamingNumberClient))
+        case result of
+          Just (Left HttpEnvErrorCircuitOpen) -> pure ()
+          _ -> expectationFailure "expected the breaker to answer at once"
+        readIORef served `shouldReturn` 0
 
     it "waits on the token limiter" $
       withServer status200 $ \served baseUrl -> do

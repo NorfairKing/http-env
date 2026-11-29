@@ -24,8 +24,9 @@
 -- >     Left (HttpEnvErrorRateLimited wait _) -> ...
 -- >     Left (HttpEnvErrorFailed exception) -> ...
 --
--- Build requests with 'Network.HTTP.Client.parseUrlThrow', so that a refusal is
--- an exception the env can classify.
+-- A request built with 'Network.HTTP.Client.parseUrlThrow' fails on a refusal;
+-- one built with 'Network.HTTP.Client.parseRequest' returns the refusal as the
+-- response, except for a spent quota, which is told apart either way.
 --
 -- = Settings
 --

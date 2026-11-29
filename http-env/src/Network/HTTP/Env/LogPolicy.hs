@@ -9,6 +9,7 @@ module Network.HTTP.Env.LogPolicy
     defaultLogPolicy,
     defaultHeadersToRedact,
     defaultHeadersToLog,
+    quotaHeaders,
     defaultParamsToRedact,
     defaultParamsToLog,
     HeaderLogPolicy (..),
@@ -79,8 +80,7 @@ defaultHeadersToRedact =
       hProxyAuthorization
     ]
 
--- | The standard headers that carry no credential, and the quota headers
--- 'Network.HTTP.Env.RateLimit' reads, which a scrubbed failure must keep.
+-- | The standard headers that carry no credential.
 defaultHeadersToLog :: Set HeaderName
 defaultHeadersToLog =
   Set.fromList
@@ -139,7 +139,16 @@ defaultHeadersToLog =
       "X-Forwarded-For",
       "X-Forwarded-Proto",
       "X-Forwarded-Host",
-      "X-Forwarded-Server",
+      "X-Forwarded-Server"
+    ]
+
+-- | The headers 'Network.HTTP.Env.RateLimit' reads a spent quota from.
+-- Every policy logs them, because a spent quota is read from a scrubbed
+-- failure.
+quotaHeaders :: Set HeaderName
+quotaHeaders =
+  Set.fromList
+    [ hRetryAfter,
       "X-RateLimit-Limit",
       "X-RateLimit-Remaining",
       "X-RateLimit-Reset",
@@ -187,6 +196,7 @@ headerLogPolicy :: LogPolicy -> HeaderName -> HeaderLogPolicy
 headerLogPolicy policy name
   | name `Set.member` logPolicyHeadersToRedact policy = HeaderLogPolicyRedactValue
   | name `Set.member` logPolicyHeadersToLog policy = HeaderLogPolicyLogValue
+  | name `Set.member` quotaHeaders = HeaderLogPolicyLogValue
   | otherwise = HeaderLogPolicyDrop
 
 -- | Apply 'headerLogPolicy' to a whole header list.
@@ -255,21 +265,25 @@ scrubHttpRequest policy request =
           HTTP.queryString = renderQuery True (scrubQueryForLogging policy query)
         }
 
--- | The response an exception carries, put through the policy.
+-- | The responses an exception carries, put through the policy.
 -- A catch-all because 'HTTP.HttpExceptionContent' is http-client's type.
 scrubHttpExceptionContent :: LogPolicy -> HTTP.HttpExceptionContent -> HTTP.HttpExceptionContent
 scrubHttpExceptionContent policy = \case
   HTTP.StatusCodeException response body ->
     HTTP.StatusCodeException (scrubHttpResponse policy response) body
+  HTTP.TooManyRedirects responses ->
+    HTTP.TooManyRedirects (map (scrubHttpResponse policy) responses)
   content -> content
 
 -- | A response with its headers and the request it answered put through the
--- policy, because http-client's 'Show' prints that request.
+-- policy, because http-client's 'Show' prints that request, and with no cookie
+-- jar, which holds the cookies its headers set.
 -- The body is left alone.
 scrubHttpResponse :: LogPolicy -> HTTP.Response body -> HTTP.Response body
 scrubHttpResponse policy response =
   response
     { HTTP.responseHeaders = scrubHeadersForLogging policy (HTTP.responseHeaders response),
+      HTTP.responseCookieJar = mempty,
       HTTP.responseOriginalRequest = scrubHttpRequest policy (HTTP.getOriginalRequest response)
     }
 
