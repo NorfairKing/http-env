@@ -11,18 +11,20 @@ import qualified Data.ByteString.Lazy as LB
 import Data.Either (isLeft)
 import Data.Foldable (toList)
 import Data.IORef
+import Data.List (isInfixOf)
 import Data.Maybe (isNothing)
 import qualified Data.Sequence as Seq
+import qualified Data.Set as Set
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Network.HTTP.Client
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient
 import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
-import Network.HTTP.Env.LogPolicy (defaultLogPolicy)
-import Network.HTTP.Env.Pacing (keyedLimiter, newKeyedLimiters, newRequestLimiter)
+import Network.HTTP.Env.LogPolicy (LogPolicy (..), defaultLogPolicy)
+import Network.HTTP.Env.Pacing (keyedLimiter, newKeyedLimiters, newRequestLimiter, waitForRequest)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..))
-import Network.HTTP.Types (status200, status403, status429, status503)
+import Network.HTTP.Types (status200, status302, status403, status429, status503)
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
 import System.Timeout (timeout)
@@ -91,6 +93,68 @@ spec = do
         `shouldBe` HttpEnvErrorFailed ()
 
   describe "httpCall" $ do
+    it "leaves the cookies of a redirect loop out of what it returns" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = limitRetries 0,
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
+              }
+      let application _ respond = respond (responseLBS status302 [("Location", "/"), ("Set-Cookie", "s=cookiesecretvalue")] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseRequest (concat ["http://127.0.0.1:", show serverPort, "/"])
+        result <- runNoLoggingT (httpCall env req)
+        case result of
+          Left (HttpEnvErrorFailed exception) -> show exception `shouldNotSatisfy` isInfixOf "cookiesecretvalue"
+          _ -> expectationFailure "expected a failure"
+
+    it "tells a spent quota apart whatever headers the log policy keeps" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = limitRetries 0,
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy {logPolicyHeadersToLog = Set.fromList ["X-Request-ID"]},
+                httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
+              }
+      let application _ respond = respond (responseLBS status429 [("Retry-After", "600")] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseUrlThrow (concat ["http://127.0.0.1:", show serverPort, "/"])
+        result <- runNoLoggingT (httpCall env req)
+        case result of
+          Left (HttpEnvErrorRateLimited quotaWait _) -> quotaWait `shouldBe` 605
+          _ -> expectationFailure "expected a spent quota"
+
+    it "answers that the breaker is open without waiting for the request limiter" $ do
+      man <- newManager defaultManagerSettings
+      breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings {circuitBreakerSettingsFailureThreshold = 1})
+      _ <- guardCircuitBreaker breaker (const OutcomeCircuitShouldOpen) (pure (Left () :: Either () ()))
+      limiter <- newRequestLimiter 1
+      replicateM_ 50 (waitForRequest limiter)
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = limitRetries 0,
+                httpEnvCircuitBreaker = Just breaker,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Just limiter,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
+              }
+      req <- parseRequest "http://127.0.0.1:1/"
+      result <- timeout 200000 (runNoLoggingT (httpCall env req))
+      case result of
+        Just (Left HttpEnvErrorCircuitOpen) -> pure ()
+        _ -> expectationFailure "expected the breaker to answer at once"
+
     it "sends a POST again when it could not connect, since nothing was sent" $ do
       man <- newManager defaultManagerSettings
       let env =

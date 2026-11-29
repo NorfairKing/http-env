@@ -92,6 +92,19 @@ spec = do
             errors <- parseErrorsFromConf [(key, value)]
             errors `shouldSatisfy` isInfixOf reason
     refuses "attempts-per-request" (JSON.Number 0) "a call must be allowed at least one request"
+    let refusesOnTheCommandLine :: [String] -> Spec
+        refusesOnTheCommandLine args =
+          it (unwords ["refuses", show args]) $ do
+            result <- runParserOn allCapabilities Nothing (httpEnvOverridesParser noHttpEnvOverrides) (parseArgs args) EnvMap.empty Nothing
+            case result of
+              Left _ -> pure ()
+              Right parsed -> expectationFailure (unwords ["expected it to be refused, but it parsed to", show parsed])
+    refusesOnTheCommandLine ["--attempts-per-request", "-1"]
+    refusesOnTheCommandLine ["--circuit-breaker-failure-threshold", "-1"]
+    refusesOnTheCommandLine ["--failure-budget-failures", "-1"]
+    refusesOnTheCommandLine ["--attempts-per-request", "18446744073709551617"]
+    refusesOnTheCommandLine ["--attempts-per-request", "9223372036854775808"]
+    refusesOnTheCommandLine ["--failure-budget-failures", "9223372036854775808"]
     refuses "backoff" (JSON.object [("base", JSON.String "0s")]) "the backoff base must be positive"
     refuses "backoff" (JSON.object [("max-delay", JSON.String "0s")]) "the longest wait must be positive"
     refuses "backoff" (JSON.object [("max-total-delay", JSON.String "0s")]) "the longest total wait must be positive"

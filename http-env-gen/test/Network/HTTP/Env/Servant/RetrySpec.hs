@@ -9,6 +9,7 @@ module Network.HTTP.Env.Servant.RetrySpec (spec) where
 import Control.Exception (toException)
 import Control.Monad.Logger.CallStack
 import Control.Retry (limitRetries)
+import qualified Data.ByteString.Lazy as LB
 import Data.Foldable (toList)
 import Data.IORef
 import Data.Proxy (Proxy (..))
@@ -33,6 +34,8 @@ import qualified Servant.Client.Streaming as Streaming
 import Test.Syd
 
 type NumberAPI = API.Header "X-Api-Key" Text :> Get '[JSON] Int
+
+type TokenAPI = API.QueryParam "access_token" Text :> Get '[JSON] Int
 
 spec :: Spec
 spec = do
@@ -132,6 +135,29 @@ spec = do
               responseHttpVersion = http11,
               responseBody = ""
             }
+
+  describe "what runClientMWithRetries logs and returns" $ do
+    let runAgainst :: Status -> LB.ByteString -> Oneshot.ClientM Int -> IO (Either (CircuitBreakerError ClientError) Int, [Text])
+        runAgainst status body client = do
+          man <- HTTP.newManager HTTP.defaultManagerSettings
+          let application _ respond = respond (responseLBS status [("Content-Type", "application/json")] body)
+          Warp.testWithApplication (pure application) $ \port -> do
+            (result, logs) <-
+              runWriterLoggingT $
+                runClientMWithRetries defaultLogPolicy Nothing Nothing (const LevelError) (limitRetries 1) RepeatableIfIdempotent client (Oneshot.mkClientEnv man (BaseUrl Http "127.0.0.1" port ""))
+            pure (result, [TE.decodeUtf8Lenient (fromLogStr msg) | (_, _, _, msg) <- logs])
+    it "leaves a credential in the query string out of what it logs and returns" $ do
+      (result, logged) <- runAgainst status500 "" (Oneshot.client (Proxy @TokenAPI) (Just "qpsecretvalue"))
+      logged `shouldNotBe` []
+      filter (Text.isInfixOf "qpsecretvalue") (Text.pack (show result) : logged) `shouldBe` []
+    it "leaves a body it could not decode out of what it logs" $ do
+      (_, logged) <- runAgainst status200 "{\"access_token\":\"bodysecretvalue\"}" (Oneshot.client (Proxy @TokenAPI) Nothing)
+      logged `shouldNotBe` []
+      filter (Text.isInfixOf "bodysecretvalue") logged `shouldBe` []
+    it "cuts a long body short in what it logs" $ do
+      (_, logged) <- runAgainst status500 (LB.replicate 1000000 120) (Oneshot.client (Proxy @TokenAPI) Nothing)
+      logged `shouldNotBe` []
+      filter ((> 4096) . Text.length) logged `shouldBe` []
 
   describe "runClientMWithRetries" $ do
     let withServer :: Status -> (IORef Int -> Oneshot.ClientEnv -> IO ()) -> IO ()

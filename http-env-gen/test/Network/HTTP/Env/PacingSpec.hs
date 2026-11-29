@@ -74,6 +74,13 @@ spec = do
           firstVar : rest -> all (== firstVar) rest `shouldBe` True
 
   describe "observeRequestsPerHour" $ do
+    it "repaces a limiter that was already handed out" $
+      forAllValid $ \(key :: Int) -> do
+        limiters <- newKeyedLimiters 4500
+        limiter <- keyedLimiter limiters key
+        observeRequestsPerHour limiters key 9000
+        tokenLimitConfigTokensPerSecond (tokenLimiterConfig (requestLimiterTokenLimiter limiter))
+          `shouldBe` 9000
     it "paces a key at what the dependency says it is allowed" $
       forAllValid $ \(key :: Int) ->
         forAllValid $ \(generated :: Count) -> do

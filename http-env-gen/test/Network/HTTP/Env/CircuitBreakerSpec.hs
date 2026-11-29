@@ -80,6 +80,10 @@ spec = do
         `shouldBe` (DecisionReject, CircuitStateOpen t0)
 
   describe "recordOutcome" $ do
+    it "lets a probe's success close the breaker after an older call failed late" $
+      let limits = circuitBreakerLimits defaultCircuitBreakerSettings
+       in recordOutcome limits 3 OutcomeCircuitShouldStayClosed (recordOutcome limits 2 OutcomeCircuitShouldOpen (CircuitStateHalfOpen 1))
+            `shouldBe` CircuitStateClosed 0
     it "clears the failure count on success" $
       recordOutcome (circuitBreakerLimits settings) t0 OutcomeCircuitShouldStayClosed (CircuitStateClosed 2) `shouldBe` CircuitStateClosed 0
     it "increments the failure count below the threshold" $
