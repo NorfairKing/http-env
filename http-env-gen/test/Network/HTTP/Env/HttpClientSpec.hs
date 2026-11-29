@@ -88,6 +88,47 @@ spec = do
         `shouldBe` HttpEnvErrorFailed ()
 
   describe "httpCall" $ do
+    it "does not send a POST again after a fault" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 3),
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
+              }
+      served <- newIORef (0 :: Int)
+      let application _ respond = do
+            modifyIORef' served (+ 1)
+            respond (responseLBS status503 [] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseRequest (concat ["POST http://127.0.0.1:", show serverPort, "/"])
+        _ <- runNoLoggingT (httpCall env req)
+        readIORef served `shouldReturn` 1
+
+    it "tells a spent quota apart in a response that was not thrown" $ do
+      man <- newManager defaultManagerSettings
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvRequestLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
+              }
+      let application _ respond = respond (responseLBS status429 [("Retry-After", "120")] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        req <- parseRequest (concat ["http://127.0.0.1:", show serverPort, "/"])
+        result <- runNoLoggingT (httpCall env req)
+        case result of
+          Left (HttpEnvErrorRateLimited quotaWait _) -> quotaWait `shouldBe` 125
+          _ -> expectationFailure "expected a spent quota"
+
     it "counts a spent quota as an answer, which resets the breaker's count of failures" $ do
       man <- newManager defaultManagerSettings
       breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings {circuitBreakerSettingsFailureThreshold = 3})

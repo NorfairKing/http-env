@@ -261,6 +261,10 @@ spec = do
     describe "rateLimitWait" $ do
       let answeredAt = posixSecondsToUTCTime 1000000
 
+      it "reads a Retry-After given as an HTTP date" $
+        rateLimitWait RateLimitHeadersRateLimitReset answeredAt [("Retry-After", "Mon, 12 Jan 1970 13:48:40 GMT")]
+          `shouldBe` 125
+
       it "prefers Retry-After to the window's reset" $
         rateLimitWait
           RateLimitHeadersRateLimitReset

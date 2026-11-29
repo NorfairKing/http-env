@@ -29,7 +29,7 @@ import Network.HTTP.Env.Servant.Client
 import Network.HTTP.Types (Header, Status, status200, status403, status404, status429, status503)
 import Network.Wai (Application, responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
-import Servant.API (Get, JSON)
+import Servant.API (Get, JSON, Post)
 import Servant.Client (BaseUrl (..), ClientError (..), ClientM, Scheme (Http), client, responseHeaders)
 import qualified Servant.Client.Streaming as Streaming
 import System.Timeout (timeout)
@@ -37,10 +37,14 @@ import Test.Syd
 
 type NumberAPI = Get '[JSON] Int
 
+type PostNumberAPI = Post '[JSON] Int
+
 spec :: Spec
 spec = do
   let numberClient :: ClientM Int
       numberClient = client (Proxy @NumberAPI)
+  let postNumberClient :: ClientM Int
+      postNumberClient = client (Proxy @PostNumberAPI)
   let streamingNumberClient :: Streaming.ClientM Int
       streamingNumberClient = Streaming.client (Proxy @NumberAPI)
 
@@ -166,6 +170,12 @@ spec = do
         httpEnv <- newEnv 5 0
         (_, logs) <- runWriterLoggingT (callClient (servantClientEnv httpEnv baseUrl (const (LevelOther "chosen"))) numberClient)
         [() | (_, _, LevelOther "chosen", _) <- logs] `shouldBe` [()]
+
+    it "does not send a POST again after a fault" $
+      withServer status503 $ \served baseUrl -> do
+        httpEnv <- newEnv 100 3
+        _ <- runNoLoggingT (callClient (servantClientEnv httpEnv baseUrl (const LevelError)) postNumberClient)
+        readIORef served `shouldReturn` 1
 
     it "logs a failure it does not retry at no level but the one it is given" $
       withServer status404 $ \_ baseUrl -> do
