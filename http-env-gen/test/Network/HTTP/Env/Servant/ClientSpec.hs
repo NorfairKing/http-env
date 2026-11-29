@@ -169,6 +169,12 @@ spec = do
         (_, logs) <- runWriterLoggingT (callClient (servantClientEnv httpEnv baseUrl (const (LevelOther "chosen"))) numberClient)
         [() | (_, _, LevelOther "chosen", _) <- logs] `shouldBe` [()]
 
+    it "logs a failure it does not retry at no level but the one it is given" $
+      withServer status404 $ \_ baseUrl -> do
+        httpEnv <- newEnv 5 0
+        (_, logs) <- runWriterLoggingT (callClient (servantClientEnv httpEnv baseUrl (const LevelDebug)) numberClient)
+        [level | (_, _, level, _) <- logs] `shouldBe` [LevelDebug]
+
     it "waits on the http env's token limiter" $
       withServer status200 $ \served baseUrl -> do
         httpEnv <- newEnv 5 0
@@ -258,6 +264,12 @@ spec = do
         httpEnv <- newEnv 5 0
         (_, logs) <- runWriterLoggingT (callStreamingClient (servantClientEnv httpEnv baseUrl (const (LevelOther "chosen"))) streamingNumberClient)
         [() | (_, _, LevelOther "chosen", _) <- logs] `shouldBe` [()]
+
+    it "logs a failure it does not retry at no level but the one it is given" $
+      withServer status404 $ \_ baseUrl -> do
+        httpEnv <- newEnv 5 0
+        (_, logs) <- runWriterLoggingT (callStreamingClient (servantClientEnv httpEnv baseUrl (const LevelDebug)) streamingNumberClient)
+        [level | (_, _, level, _) <- logs] `shouldBe` [LevelDebug]
 
     it "waits on the token limiter" $
       withServer status200 $ \served baseUrl -> do

@@ -112,6 +112,10 @@ spec = do
     unitBoundaryTest (Duration 2592000)
 
   describe "codec" $ do
+    it "decodes what it encodes" $
+      forAllValid $ \(seconds :: NominalDiffTime) ->
+        let duration = Duration (abs seconds)
+         in parseEither (parseJSONViaCodec @Duration) (toJSONViaCodec duration) `shouldBe` Right duration
     it "decodes a duration with a unit" $
       parseEither (parseJSONViaCodec @Duration) (JSON.String "5m") `shouldBe` Right (Duration 300)
     it "decodes a whole number of seconds" $

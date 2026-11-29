@@ -7,6 +7,7 @@ import Control.Concurrent.TokenLimiter.Concurrent
   ( TokenLimitConfig (..),
     makeTokenLimiter,
   )
+import Control.Monad (replicateM_)
 import Control.Monad.Logger.CallStack (LogLevel (LevelInfo, LevelWarn), runLoggingT, runNoLoggingT)
 import Control.Retry (limitRetries)
 import Data.Either (isLeft)
@@ -20,8 +21,9 @@ import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget
 import Network.HTTP.Env.HttpClient
 import Network.HTTP.Env.LogPolicy (defaultLogPolicy)
+import Network.HTTP.Env.Pacing (keyedLimiter, newKeyedLimiters)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders (..))
-import Network.HTTP.Types (status429, status503)
+import Network.HTTP.Types (status200, status429, status503)
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
 import System.Timeout (timeout)
@@ -90,6 +92,50 @@ spec = do
         `shouldBe` HttpEnvErrorFailed ()
 
   describe "httpCall" $ do
+    it "counts a spent quota as an answer, which resets the breaker's count of failures" $ do
+      man <- newManager defaultManagerSettings
+      breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings {circuitBreakerSettingsFailureThreshold = 3})
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvCircuitBreaker = Just breaker,
+                httpEnvFailureBudget = Nothing,
+                httpEnvTokenLimiter = Nothing,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Just RateLimitHeadersRateLimitReset
+              }
+      let answering status _ respond = respond (responseLBS status [] "")
+      Warp.testWithApplication (pure (answering status503)) $ \failingPort ->
+        Warp.testWithApplication (pure (answering status429)) $ \limitingPort -> do
+          failing <- parseUrlThrow (concat ["http://127.0.0.1:", show failingPort, "/"])
+          limiting <- parseUrlThrow (concat ["http://127.0.0.1:", show limitingPort, "/"])
+          _ <- runNoLoggingT (httpCall env failing)
+          readCircuitBreakerState breaker `shouldReturn` CircuitStateClosed 1
+          _ <- runNoLoggingT (httpCall env limiting)
+          readCircuitBreakerState breaker `shouldReturn` CircuitStateClosed 0
+
+    it "paces a limiter from Network.HTTP.Env.Pacing at its rate in requests" $ do
+      man <- newManager defaultManagerSettings
+      limiters <- newKeyedLimiters 1
+      limiter <- keyedLimiter limiters ()
+      let env =
+            HttpEnv
+              { httpEnvManager = man,
+                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvCircuitBreaker = Nothing,
+                httpEnvFailureBudget = Nothing,
+                httpEnvTokenLimiter = Just limiter,
+                httpEnvLogPolicy = defaultLogPolicy,
+                httpEnvRateLimitHeaders = Nothing
+              }
+      let answering _ respond = respond (responseLBS status200 [] "")
+      Warp.testWithApplication (pure answering) $ \serverPort -> do
+        req <- parseUrlThrow (concat ["http://127.0.0.1:", show serverPort, "/"])
+        replicateM_ 50 (runNoLoggingT (httpCall env req))
+        result <- timeout 200000 (runNoLoggingT (httpCall env req))
+        result `shouldSatisfy` isNothing
+
     it "tells a spent quota apart, counting it against neither the breaker nor the budget" $ do
       man <- newManager defaultManagerSettings
       breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings {circuitBreakerSettingsFailureThreshold = 1})

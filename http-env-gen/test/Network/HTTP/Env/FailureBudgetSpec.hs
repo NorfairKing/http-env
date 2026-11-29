@@ -82,6 +82,9 @@ spec = do
           shouldBeValid (recordFailure now budget)
 
   describe "failuresWithin" $ do
+    it "counts a failure within a window too long to count in nanoseconds" $
+      let budget = recordFailure 1_000_000_000 (emptyFailureBudget defaultFailureBudgetSettings {failureBudgetSettingsWindow = 18446744073.709551616})
+       in failuresWithin 2_000_000_000 budget `shouldBe` 1
     it "counts nothing in an empty budget" $
       failuresWithin t0 empty `shouldBe` 0
     it "counts a failure just before the edge of the window" $

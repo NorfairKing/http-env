@@ -57,6 +57,9 @@ spec = do
           }
 
   describe "decide" $ do
+    it "rejects while open before a reset timeout too long to count in nanoseconds" $
+      let limits = circuitBreakerLimits defaultCircuitBreakerSettings {circuitBreakerSettingsResetTimeout = 18446744073.709551616}
+       in fst (decide limits 2_000_000_000 (CircuitStateOpen 1_000_000_000)) `shouldBe` DecisionReject
     it "admits and leaves the state unchanged when closed" $
       decide (circuitBreakerLimits settings) t0 (CircuitStateClosed 1) `shouldBe` (DecisionAllow, CircuitStateClosed 1)
     it "rejects while a fresh probe is in flight (half-open)" $
