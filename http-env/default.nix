@@ -18,7 +18,7 @@ mkDerivation {
     validity-time
   ];
   homepage = "https://github.com/NorfairKing/http-env#readme";
-  description = "Outbound HTTP to one dependency at a time, with retries, a circuit breaker and a failure budget";
+  description = "Call HTTP dependencies with retries, a circuit breaker and a failure budget";
   license = lib.licenses.unfree;
   hydraPlatforms = lib.platforms.none;
 }

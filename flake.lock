@@ -31,6 +31,22 @@
         "type": "github"
       }
     },
+    "dekking": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1786608006,
+        "narHash": "sha256-WbT2gfT1btxRdit9jIyosTZJSy1rP90+VugzNYJoHmw=",
+        "owner": "NorfairKing",
+        "repo": "dekking",
+        "rev": "dbaa6522ce6b04a4e20fc763536cea9ee6775c36",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NorfairKing",
+        "repo": "dekking",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -330,6 +346,7 @@
     "root": {
       "inputs": {
         "autodocodec": "autodocodec",
+        "dekking": "dekking",
         "hopinion": "hopinion",
         "marginalia": "marginalia",
         "nixpkgs": "nixpkgs_3",

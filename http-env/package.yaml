@@ -1,7 +1,7 @@
 name: http-env
 version: 0.0.0.0
 github: NorfairKing/http-env
-synopsis: Outbound HTTP to one dependency at a time, with retries, a circuit breaker and a failure budget
+synopsis: Call HTTP dependencies with retries, a circuit breaker and a failure budget
 description: ! 'Call a dependency through an env that holds its retries, circuit breaker,
   failure budget, rate limiter and log policy, configured once per process.
 

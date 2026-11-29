@@ -7,6 +7,9 @@ cabal-version: 1.12
 name:           http-env-gen
 version:        0.0.0.0
 synopsis:       Generators and tests for http-env
+description:    GenValid instances for the types of http-env, and its test suite.
+                .
+                For more info, see <https://github.com/NorfairKing/http-env the readme>.
 category:       Testing
 homepage:       https://github.com/NorfairKing/http-env#readme
 bug-reports:    https://github.com/NorfairKing/http-env/issues
@@ -63,6 +66,8 @@ test-suite http-env-test
       Network.HTTP.Client.PacingSpec
       Network.HTTP.Client.RateLimitSpec
       Network.HTTP.Client.RetrySpec
+      Network.HTTP.Env.ServantSpec
+      Network.HTTP.EnvSpec
       Servant.Client.EnvSpec
       Servant.Client.RetrySpec
       Spec

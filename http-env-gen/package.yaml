@@ -2,6 +2,10 @@ name: http-env-gen
 version: 0.0.0.0
 github: NorfairKing/http-env
 synopsis: Generators and tests for http-env
+description: ! 'GenValid instances for the types of http-env, and its test suite.
+
+
+  For more info, see <https://github.com/NorfairKing/http-env the readme>.'
 category: Testing
 author: Tom Sydney Kerckhove
 maintainer: syd@cs-syd.eu

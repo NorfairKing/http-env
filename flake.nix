@@ -18,6 +18,8 @@
     opt-env-conf.flake = false;
     token-limiter-concurrent.url = "github:NorfairKing/token-limiter-concurrent";
     token-limiter-concurrent.flake = false;
+    dekking.url = "github:NorfairKing/dekking";
+    dekking.flake = false;
     hopinion.url = "github:NorfairKing/hopinion";
     hopinion.flake = false;
     release-to-hackage.url = "github:NorfairKing/release-to-hackage";
@@ -35,6 +37,7 @@
     , sydtest
     , opt-env-conf
     , token-limiter-concurrent
+    , dekking
     , hopinion
     , marginalia
     , release-to-hackage
@@ -54,6 +57,7 @@
           (import (sydtest + "/nix/overlay.nix"))
           (import (opt-env-conf + "/nix/overlay.nix"))
           (import (token-limiter-concurrent + "/nix/overlay.nix"))
+          (import (dekking + "/nix/overlay.nix"))
           (import (weeder-nix + "/nix/overlay.nix"))
           (import (hopinion + "/nix/overlay.nix"))
         ];
@@ -101,6 +105,29 @@
           coverageJobs = 8;
           mutationJobs = 16;
         };
+        coverage-report = pkgs.dekking.makeCoverageReport {
+          name = "http-env-coverage-report";
+          packages = [ "http-env" ];
+          coverage = [ "http-env-gen" ];
+          threshold = 95; # %
+        };
+        # Hackage's own lint, failing on every warning but the two chosen:
+        # the licence, and the missing upper bounds.
+        cabal-check = pkgs.runCommand "cabal-check"
+          {
+            nativeBuildInputs = [ pkgs.cabal-install ];
+          } ''
+          export HOME=$TMPDIR
+          for package in ${pkgs.lib.concatStringsSep " " (map (name: "${./${name}}") (builtins.attrNames pkgs.haskellPackages.httpEnvPackages))}; do
+            cd "$package"
+            output=$(cabal check --ignore=missing-upper-bounds --ignore=all-rights-reserved 2>&1)
+            echo "$output"
+            if echo "$output" | grep -qE "Warning|Error"; then
+              exit 1
+            fi
+          done
+          touch $out
+        '';
         weeder-check = pkgs.weeder-nix.makeWeederCheck {
           weederToml = ./weeder.toml;
           packages = builtins.attrNames pkgs.haskellPackages.httpEnvPackages;
