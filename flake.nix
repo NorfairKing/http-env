@@ -84,8 +84,8 @@
       packages.${system} = {
         default = pkgs.haskellPackages.http-env;
         # Uploads exactly those packages whose version is not on Hackage yet,
-        # so a push that bumps no version releases nothing.
-        # Nothing runs it yet: the packages are not ready to be released.
+        # so a push that bumps no version releases nothing. Run from master
+        # by the deploy job in nix-ci.nix.
         release-to-hackage = release-to-hackage.lib.${system}.makeHackageRelease {
           packages = pkgs.haskellPackages.httpEnvPackages;
         };
