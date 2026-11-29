@@ -18,8 +18,6 @@ import Test.Syd
 
 spec :: Spec
 spec = do
-  -- A header of the application's own that carries a credential, which only a
-  -- policy extended with it knows to redact.
   let apiKeyPolicy :: LogPolicy
       apiKeyPolicy =
         defaultLogPolicy
@@ -73,19 +71,12 @@ spec = do
     it "redacts a parameter nobody has vouched for" $
       queryParamLogPolicy defaultLogPolicy "some_new_parameter" `shouldBe` QueryParamLogPolicyRedactValue
 
-    -- The deny list wins over the allow list, so that vouching for a name on
-    -- behalf of one endpoint cannot start logging a credential another sends
-    -- under it.
     it "redacts a parameter on the deny list although it is also vouched for" $
       queryParamLogPolicy
         defaultLogPolicy {logPolicyParamsToLog = Set.insert "state" defaultParamsToLog}
         "state"
         `shouldBe` QueryParamLogPolicyRedactValue
 
-  -- Every name here is redacted by the default anyway, so no verdict can tell
-  -- whether it is listed.
-  -- The list is what says which names are known credentials rather than merely
-  -- ones nobody has vouched for, so the contents are what is worth asserting.
   describe "defaultParamsToRedact" $
     it "names exactly the OAuth2 credentials" $
       defaultParamsToRedact
@@ -97,8 +88,6 @@ spec = do
             "state"
           ]
 
-  -- Asserted whole, because dropping a name from either list changes what
-  -- reaches a log and nothing else would notice.
   describe "defaultHeadersToRedact" $
     it "names exactly the standard credential headers" $
       defaultHeadersToRedact
@@ -193,10 +182,6 @@ spec = do
       scrubQueryForLogging defaultLogPolicy [("someflag", Nothing)]
         `shouldBe` [("someflag", Nothing)]
 
-  -- OAuth2 token endpoints take the client secret and the user's refresh token
-  -- as query parameters, and an outbound request may have its URI
-  -- written to a log. Rendering a URI looks safe because 'Network.URI's 'Show' does redact something: the
-  -- userinfo component. It leaves the query string alone.
   describe "scrubUriForLogging" $ do
     let tokenRequest =
           parseRequest_ $
@@ -213,9 +198,6 @@ spec = do
       Text.isInfixOf "not-a-real-client-secret" rendered `shouldBe` False
       Text.isInfixOf "ghr_notarealrefreshtoken" rendered `shouldBe` False
 
-    -- Dropping the query string altogether would satisfy the test above while
-    -- making the logs useless, so pin the whole rendering rather than only the
-    -- absence of the secrets.
     it "renders the whole URI with only the vouched-for values left" $
       Text.pack (show (scrubUriForLogging defaultLogPolicy (getUri tokenRequest)))
         `shouldBe` Text.concat
@@ -241,9 +223,6 @@ spec = do
       Text.isInfixOf "<REDACTED>" shown `shouldBe` True
 
     it "redacts the response headers it carries too" $ do
-      -- A failure carries the response as well as the request. Without this the
-      -- same Set-Cookie is redacted when the call fails through servant and
-      -- printed in full when it fails through httpLbsWithRetry.
       let response =
             Response
               { responseStatus = status500,
@@ -264,10 +243,6 @@ spec = do
       Text.isInfixOf "hunter2" shown `shouldBe` False
       Text.isInfixOf "<REDACTED>" shown `shouldBe` True
 
-    -- http-client's Show for a request prints its query string, which is
-    -- where an OAuth2 token endpoint takes the client secret and the user's
-    -- refresh token. Scrubbing a URI on its own does not cover a request
-    -- carried by an exception.
     it "redacts the secrets in the query string of the request it carries" $ do
       let request =
             parseRequest_ $
@@ -284,15 +259,11 @@ spec = do
                 scrubHttpException apiKeyPolicy (HttpExceptionRequest request ConnectionTimeout)
       Text.isInfixOf "not-a-real-client-secret" shown `shouldBe` False
       Text.isInfixOf "ghr_notarealrefreshtoken" shown `shouldBe` False
-      -- Dropping the query string would satisfy the two above while making the
-      -- log line useless, so pin what is left as well.
       Text.isInfixOf "client_id=Iv1.0123456789abcdef" shown `shouldBe` True
       Text.isInfixOf "client_secret=~REDACTED~" shown `shouldBe` True
       Text.isInfixOf "grant_type=refresh_token" shown `shouldBe` True
       Text.isInfixOf "refresh_token=~REDACTED~" shown `shouldBe` True
 
-    -- Two contents rather than one: a scrub that collapsed every content it
-    -- does not rewrite to a single constructor would still pass with one.
     let unchangedTest label content =
           it (unwords ["leaves", label, "alone"]) $
             show @HttpException (scrubHttpException apiKeyPolicy (HttpExceptionRequest defaultRequest content))
@@ -301,9 +272,6 @@ spec = do
     unchangedTest "a response timeout" ResponseTimeout
 
   describe "renderHttpExceptionForLogging" $ do
-    -- The one way to render one, so a render that reached a log without having
-    -- been through the policy first is not something a caller can arrange by
-    -- forgetting.
     it "puts the request it carries through the policy itself" $ do
       let request =
             parseRequest_ $
@@ -322,10 +290,6 @@ spec = do
       Text.isInfixOf "ghr_notarealrefreshtoken" rendered `shouldBe` False
       Text.isInfixOf "wnxczrmtabdywlrw" rendered `shouldBe` False
 
-    -- http-client's Show instance for a Request leaves the body out, so a
-    -- client that puts its OAuth parameters there rather than in the query
-    -- string has never had them logged. Nothing said so, and nothing would
-    -- have noticed a client that rendered a request some other way.
     it "never says what was in the request body" $ do
       let request =
             urlEncodedBody
@@ -342,9 +306,6 @@ spec = do
 
       Text.isInfixOf "TRAILING" rendered `shouldBe` False
 
-    -- http-client cuts the body of its own exceptions to this length before it
-    -- throws them, so for those this changes nothing. A client library may
-    -- build exceptions of its own.
     it "cuts a body an exception arrived with, however long it was" $ do
       let response =
             Response
@@ -365,11 +326,6 @@ spec = do
       Text.count "z" rendered `shouldBe` 1024
       Text.isInfixOf "TRAILING" rendered `shouldBe` False
 
-    -- http-client's Show for a response prints the request it answered, query
-    -- string included, and a thrown refusal carries that response.
-    -- An OAuth token endpoint that refuses a reused login code answers 400, so
-    -- the client secret in the query string reached the log and, through an
-    -- internal server error, the user's browser.
     it "keeps the query string secrets out of a refusal thrown for them" $ do
       man <- newManager defaultManagerSettings
       let application _ respond =
@@ -394,8 +350,6 @@ spec = do
             Text.isInfixOf "not-a-real-refresh-token" rendered `shouldBe` False
 
   describe "renderResponseForLogging" $ do
-    -- The same leak as for a thrown refusal, through a request that hands a
-    -- refusal back rather than throwing it.
     it "keeps the query string secrets out of a refusal handed back for them" $ do
       man <- newManager defaultManagerSettings
       let application _ respond =
@@ -415,8 +369,6 @@ spec = do
         Text.isInfixOf "not-a-real-client-secret" rendered `shouldBe` False
         Text.isInfixOf "not-a-real-refresh-token" rendered `shouldBe` False
 
-    -- A response handed back rather than thrown has been through neither the
-    -- header scrub nor http-client's body prefix, so both are applied here.
     it "drops a header nobody has vouched for" $ do
       let response =
             Response
@@ -449,8 +401,6 @@ spec = do
       Text.isInfixOf "wnxczrmtabdywlrw" rendered `shouldBe` False
       Text.isInfixOf "<REDACTED>" rendered `shouldBe` True
 
-    -- The same prefix http-client keeps of a thrown non-2xx, so the returned
-    -- and thrown paths log the same amount.
     it "keeps the same body prefix http-client would have kept" $ do
       let response =
             Response
@@ -466,8 +416,6 @@ spec = do
       let rendered = Text.pack (renderResponseForLogging defaultLogPolicy response)
       Text.count "z" rendered `shouldBe` 1024
 
-  -- Applications log it in place of a body, so it is output that leaves the
-  -- library.
   describe "withheldResponseBody" $
     it "says why the body was left out" $
       withheldResponseBody `shouldBe` "<WITHHELD: may contain a credential>"

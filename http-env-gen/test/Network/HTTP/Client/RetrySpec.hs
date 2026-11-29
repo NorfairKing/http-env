@@ -26,22 +26,14 @@ import Test.Syd
 
 spec :: Spec
 spec = do
-  -- A header of the application's own that carries a credential.
-  -- http-client's own 'Show' redacts @Authorization@ but not this one, so only
-  -- the policy keeps it out of a rendered exception.
   let apiKeyPolicy :: LogPolicy
       apiKeyPolicy =
         defaultLogPolicy
           { logPolicyHeadersToRedact = Set.insert "X-Api-Key" defaultHeadersToRedact
           }
 
-  -- These pin [ref:NoUnscrubbedHttpException]. The obligation the tag leaves is
-  -- that no exception escapes this module by another path, which no test can
-  -- check; what these do check is that the two paths that are meant to scrub
-  -- actually do, so the invariant cannot rot from under the callers that now
-  -- rely on it instead of scrubbing for themselves.
-  -- Nothing listens on port 1 of the loopback interface, so sending this fails
-  -- for real, at once.
+  -- [ref:NoUnscrubbedHttpException]
+  -- Nothing listens on port 1 of the loopback interface, so this fails at once.
   let secretRequest =
         defaultRequest
           { host = "127.0.0.1",
@@ -130,9 +122,6 @@ spec = do
       describeHttpFault apiKeyPolicy (Left (InvalidUrlException "nonsense" "invalid")) `shouldBe` Nothing
 
   describe "catchAsHttpException" $ do
-    -- A client library's 'error' is a bug in that library, not a server or a
-    -- connection failing, so it must not reach a breaker as evidence that the
-    -- dependency is down.
     it "lets an error call through rather than calling it a failed request" $ do
       thrown <- try (catchAsHttpException apiKeyPolicy secretRequest (throwIO (ErrorCall "a bug in a client library") :: IO ()))
       case thrown of
@@ -147,7 +136,6 @@ spec = do
         Left err -> do
           let shown = Text.pack (show @HttpException err)
           Text.isInfixOf "wnxczrmtabdywlrw" shown `shouldBe` False
-          -- Still says the header was there, and still shows the others.
           Text.isInfixOf "<REDACTED>" shown `shouldBe` True
           Text.isInfixOf "text/plain" shown `shouldBe` True
 
@@ -206,8 +194,6 @@ spec = do
             warnings <- toList <$> readIORef warningsRef
             pure (serverPort, warnings)
 
-    -- The query string goes through the policy, because a token endpoint
-    -- takes its client secret there.
     it "warns about a response that says no, with the query string scrubbed" $ do
       (servedPort, warnings) <- warningsWhile status404 (limitRetries 0)
       warnings
@@ -222,12 +208,9 @@ spec = do
       (_, warnings) <- warningsWhile status200 (limitRetries 0)
       warnings `shouldBe` []
 
-    -- A faulty response is warned about where it is counted against the
-    -- breaker, with the response, so this one must not add a second line.
     it "warns about a faulty response only once, as a fault" $ do
       (_, warnings) <- warningsWhile status503 (limitRetries 0)
-      -- The rest of the line is the whole response, which carries the date it
-      -- was served.
+      -- A prefix, because the response carries the date it was served.
       map (Text.isPrefixOf "Request attempt 1 failed: Response {responseStatus = Status {statusCode = 503") warnings
         `shouldBe` [True]
 

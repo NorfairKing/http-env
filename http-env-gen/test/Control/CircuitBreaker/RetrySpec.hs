@@ -21,9 +21,6 @@ import Test.QuickCheck (choose, forAll)
 import Test.Syd
 import Test.Syd.Validity (genValidSpec, shouldBeInvalid, shouldBeValid)
 
--- The actions below are real deterministic IO actions that count how often they
--- ran, not doubles of a dependency: what is under test is how many attempts the
--- loop makes, which is exactly what they report.
 spec :: Spec
 spec = do
   let describeFault :: Either () () -> Maybe String
@@ -36,7 +33,6 @@ spec = do
         modifyIORef' attempts (+ 1)
         pure (Left ())
 
-  -- A reset timeout short enough that a 'threadDelay' comfortably exceeds it.
   let shortReset = 0.05
   let pastShortReset = threadDelay 250_000
 
@@ -45,9 +41,6 @@ spec = do
       takingTraffic (CircuitStateClosed 2) `shouldBe` True
     it "admits none while it is open" $
       takingTraffic (CircuitStateOpen 1) `shouldBe` False
-    -- A probe is one caller's, and a second attempt alongside it would be
-    -- rejected. Asserted here rather than through the retry loop because a
-    -- call cannot see this state as its own attempt's outcome.
     it "admits none while another caller's probe is in flight" $
       takingTraffic (CircuitStateHalfOpen 1) `shouldBe` False
 
@@ -72,12 +65,9 @@ spec = do
             (limitRetries 10)
             describeFault
             (countingFailure attempts)
-      -- The call was attempted, so it reports what the dependency did rather
-      -- than the breaker's own fast-fail.
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 3
 
-      -- The breaker is open now, so a later call is not attempted at all.
       rejected <-
         runNoLoggingT $
           retryingWithCircuitBreaker
@@ -90,10 +80,6 @@ spec = do
       readIORef attempts `shouldReturn` 3
 
     it "answers a rejected call promptly rather than sleeping through its retry budget" $ do
-      -- A rejection must end the loop, not go round it: the policy's delays are
-      -- waited out between attempts, so retrying into a breaker that rejects
-      -- every attempt would hold the caller for its whole budget of backoff to
-      -- arrive at the answer it already had.
       attempts <- newIORef (0 :: Int)
       breaker <-
         runNoLoggingT
@@ -115,12 +101,8 @@ spec = do
             (countingFailure attempts)
       readIORef attempts `shouldReturn` 1
 
-      -- Thirty retries at a second each is half a minute of sleeping if the
-      -- rejection is retried, where the correct answer needs no sleep at all.
-      -- The budget between them is wide on purpose: a loaded machine (a
-      -- mutation run, say) can hold this thread up for a while without that
-      -- meaning anything, and five seconds is far more slack than the
-      -- scheduler needs while staying far short of thirty.
+      -- Retrying the rejection would sleep for thirty seconds.
+      -- Timing out at five leaves slack for a loaded machine.
       rejected <-
         timeout 5_000_000 $
           runNoLoggingT $
@@ -144,11 +126,8 @@ spec = do
             describeFault
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
-      -- limitRetries 3 is the initial attempt plus three retries.
       readIORef attempts `shouldReturn` 4
 
-    -- The budget only reports, so it hears about every faulty attempt whether
-    -- or not a breaker is in the loop, including ones a retry made up for.
     it "records every faulty attempt in the failure budget, with no breaker" $ do
       attempts <- newIORef (0 :: Int)
       budget <-
@@ -188,9 +167,6 @@ spec = do
           }
 
     it "stops on a result that is not faulty even with no breaker and budget to spare" $ do
-      -- Without a breaker there is nothing but the classifier to end the loop,
-      -- so a result it calls healthy has to, or a success would be retried
-      -- until the budget ran out.
       attempts <- newIORef (0 :: Int)
       let succeeding :: RetryStatus -> NoLoggingT IO (Either () ())
           succeeding _ = liftIO $ do
@@ -208,8 +184,6 @@ spec = do
       readIORef attempts `shouldReturn` 1
 
     it "stops at a result that does not say the dependency is faulty, and leaves the breaker closed" $ do
-      -- A 4xx-shaped failure: an error the dependency answered with, which is
-      -- neither worth retrying nor a reason to open the breaker.
       attempts <- newIORef (0 :: Int)
       breaker <-
         runNoLoggingT
@@ -233,10 +207,6 @@ spec = do
       readIORef attempts `shouldReturn` 1
       readCircuitBreakerState breaker `shouldReturn` CircuitStateClosed 0
 
-    -- The failure budget remembers a failure that a later attempt made up
-    -- for, and can report its dependency as unwell because of it, so that
-    -- failure has to reach the log too, naming the dependency the breaker
-    -- guards.
     it "logs every faulty attempt at warn, naming the dependency, including the ones a retry made up for" $ do
       attempts <- newIORef (0 :: Int)
       breaker <-
@@ -291,9 +261,6 @@ spec = do
       readCircuitBreakerState breaker `shouldReturn` CircuitStateClosed 0
 
     it "makes one attempt as the half-open probe and does not retry past it" $ do
-      -- A probe that fails re-opens the breaker, so retrying would only be
-      -- rejected: a sustained outage costs one request per cooldown however
-      -- large the retry budget is.
       attempts <- newIORef (0 :: Int)
       breaker <-
         runNoLoggingT
@@ -328,10 +295,6 @@ spec = do
       readIORef attempts `shouldReturn` 2
 
     it "lets an attempt's exception propagate uncounted rather than retrying it" $ do
-      -- Errors arrive in-band on every path that uses this, so a throw means
-      -- something unforeseen: it is not evidence about the dependency, and the
-      -- loop must not spend another attempt on it either. Threshold 1, so a
-      -- counted failure would show up as the next call being rejected.
       attempts <- newIORef (0 :: Int)
       breaker <-
         runNoLoggingT
@@ -352,12 +315,8 @@ spec = do
       case thrown of
         Left (_ :: IOException) -> pure ()
         Right r -> expectationFailure (unwords ["expected the exception to be rethrown, got", show r])
-      -- One attempt, not eleven: the throw ended the loop.
       readIORef attempts `shouldReturn` 1
 
-      -- Uncounted, so the breaker is still taking traffic. The half-open probe
-      -- it would have left in flight is bounded by the reset timeout, so a
-      -- throw cannot wedge it either.
       next <-
         runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 0) describeFault (countingFailure attempts))
       next `shouldBe` Left (CircuitBreakerErrorUnderlying ())
@@ -368,9 +327,6 @@ spec = do
 
   describe "limitAttempts" $
     it "lets a call make exactly that many requests" $
-      -- 'limitRetries' counts retries after the first attempt and 'Attempts'
-      -- counts requests, so the two differ by one. Bounded well below the
-      -- simulation's ceiling, so what is counted is the policy's own limit.
       forAll (choose (1, 32)) $ \attempts -> do
         delays <- simulatePolicy 64 (limitAttempts (Attempts attempts))
         let requests = 1 + length [() | (_, Just _) <- delays]
@@ -379,8 +335,6 @@ spec = do
   describe "defaultAttempts" $ do
     it "is valid" $
       shouldBeValid defaultAttempts
-    -- One fewer than a default breaker's threshold, so that one request cannot
-    -- open a default breaker alone.
     it "is one fewer than the default failure threshold" $
       unAttempts defaultAttempts + 1 `shouldBe` circuitBreakerSettingsFailureThreshold defaultCircuitBreakerSettings
 

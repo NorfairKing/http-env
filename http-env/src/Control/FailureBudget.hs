@@ -2,24 +2,9 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE NumericUnderscores #-}
 
--- | A failure budget: how many failed requests to a dependency it may have
--- within a window of time before it is reported as unwell.
---
--- This only reports.
--- It never stops a request, and nothing that decides whether to send one
--- reads it: that is what a circuit breaker is for.
--- The two answer different questions with different memories.
--- A breaker that should stop calling a dependency that is down forgets a
--- failure as soon as a request succeeds, so a dependency that fails every
--- other request never trips it.
--- A person deciding whether to blame their own setup or the dependency wants
--- to hear about that dependency all the same, so a budget forgets a failure
--- only once it ages out of its window, whatever succeeded in between.
---
--- The budget is the pure 'FailureBudget' and the functions on it, which take
--- the time they are given; 'FailureBudgetEnv' is the thin shell that runs them
--- against a 'TVar' and a monotonic clock ('getMonotonicTimeNSec'), so that the
--- window is robust to wall-clock adjustments.
+-- | How many failed requests a dependency may have within a window before it
+-- is reported as unwell.
+-- It only reports; it never stops a request.
 module Control.FailureBudget
   ( -- * Settings
     FailureBudgetSettings (..),
@@ -56,11 +41,9 @@ import UnliftIO
 
 -- | How many failures a budget allows, and over how long.
 data FailureBudgetSettings = FailureBudgetSettings
-  { -- | How many failed requests within the window exhaust the budget.
-    -- At least 1.
+  { -- | Failed requests within the window that exhaust the budget; at least 1.
     failureBudgetSettingsFailures :: !Word,
-    -- | How long a failed request counts against the budget.
-    -- Positive.
+    -- | How long a failed request counts against the budget; positive.
     failureBudgetSettingsWindow :: !NominalDiffTime
   }
   deriving (Show, Eq, Generic)
@@ -68,13 +51,8 @@ data FailureBudgetSettings = FailureBudgetSettings
 instance Validity FailureBudgetSettings where
   validate = validateFailureBudgetSettings
 
--- A top-level binding so the 'ListLit' mutation that drops 'genericValidate'
--- can be disabled precisely: a count and a duration are always valid, so
--- dropping it leaves an equivalent validator no test can distinguish.
---
--- Matched positionally on purpose: a record pattern would silently ignore a
--- field added later, where this fails to compile until the new field has been
--- considered here.
+-- Equivalent: genericValidate of a count and a duration is always valid.
+-- Matched positionally so that a new field fails to compile here.
 validateFailureBudgetSettings :: FailureBudgetSettings -> Validation
 validateFailureBudgetSettings settings@(FailureBudgetSettings failures window) =
   mconcat
@@ -84,8 +62,7 @@ validateFailureBudgetSettings settings@(FailureBudgetSettings failures window) =
     ]
 {-# ANN validateFailureBudgetSettings ("DisableMutation: ListLit" :: String) #-}
 
--- | A handful of failures an hour: more than a dependency that is fine has,
--- and fewer than one that is struggling.
+-- | A handful of failures an hour.
 defaultFailureBudgetSettings :: FailureBudgetSettings
 defaultFailureBudgetSettings =
   FailureBudgetSettings
@@ -93,23 +70,16 @@ defaultFailureBudgetSettings =
       failureBudgetSettingsWindow = 3_600
     }
 
--- | A budget: how many failures it allows and over how long, resolved from
--- its settings once, and the newest of the failures recorded so far.
---
--- It keeps no more failures than it allows, because whether it is exhausted
--- depends only on the newest of them: if those do not all fall within the
--- window, older ones cannot either.
--- That bounds it by its settings, however often the dependency fails.
+-- | A budget and the newest failures recorded in it.
+-- It keeps no more failures than it allows: older ones cannot change whether
+-- it is exhausted.
 data FailureBudget = FailureBudget
-  { -- | How many failures within the window exhaust the budget.
-    failureBudgetLimit :: !Word,
-    -- | The window, as a monotonic-clock duration in nanoseconds.
+  { failureBudgetLimit :: !Word,
+    -- | Monotonic-clock nanoseconds.
     failureBudgetWindowNanos :: !Word64,
-    -- | Monotonic-clock readings in nanoseconds, newest recorded first.
-    --
+    -- | Monotonic-clock nanoseconds, newest recorded first.
     -- Not necessarily sorted: two recorders can read the clock in one order
-    -- and record in the other, which moves a stamp by no more than the time
-    -- between the two.
+    -- and record in the other.
     failureBudgetFailures :: !(Seq Word64)
   }
   deriving (Show, Eq, Generic)
@@ -117,9 +87,7 @@ data FailureBudget = FailureBudget
 instance Validity FailureBudget where
   validate = validateFailureBudget
 
--- A top-level binding so the 'ListLit' mutation that drops 'genericValidate'
--- can be disabled precisely: every field is valid whatever it holds, so
--- dropping it is equivalent.
+-- Equivalent: genericValidate of these fields is always valid.
 validateFailureBudget :: FailureBudget -> Validation
 validateFailureBudget budget@(FailureBudget limit _ failures) =
   mconcat
@@ -142,8 +110,7 @@ emptyFailureBudget settings =
       failureBudgetFailures = Seq.empty
     }
 
--- | Record a failure at the given time, forgetting the oldest one kept if the
--- budget already keeps as many as it allows.
+-- | Record a failure at the given time, forgetting any beyond the limit.
 recordFailure :: Word64 -> FailureBudget -> FailureBudget
 recordFailure !now budget =
   budget
@@ -151,39 +118,29 @@ recordFailure !now budget =
         Seq.take (wordToInt (failureBudgetLimit budget)) (now Seq.<| failureBudgetFailures budget)
     }
 
--- | How many of the failures the budget keeps fall within the window at the
--- given time.
---
--- At most the budget's limit, because it keeps no more than that.
+-- | How many kept failures fall within the window at the given time.
 failuresWithin :: Word64 -> FailureBudget -> Word
 failuresWithin now budget =
   intToWord (Seq.length (Seq.filter (isWithin budget now) (failureBudgetFailures budget)))
 
--- | Whether a failure at the given stamp is still within the window at the
--- given time.
---
--- A stamp later than the time is within it: a recorder can read the clock
--- after a reader did and record before the reader looks.
--- The window is added rather than the times subtracted, so that nothing
--- wraps.
+-- | Whether a failure at the given stamp is within the window at this time.
+-- A stamp later than the time counts: a recorder can read the clock after a
+-- reader did.
+-- The window is added rather than subtracted so that nothing wraps.
 isWithin :: FailureBudget -> Word64 -> Word64 -> Bool
 isWithin budget now failedAt = now < failedAt + failureBudgetWindowNanos budget
 
 -- | Whether a budget has room for more failures.
 data FailureBudgetStatus
-  = -- | Fewer failures fall within the window than the budget allows.
-    FailureBudgetStatusWithin
-  | -- | At least as many failures fall within the window as the budget
-    -- allows.
-    FailureBudgetStatusExhausted
+  = FailureBudgetStatusWithin
+  | FailureBudgetStatusExhausted
   deriving (Show, Eq, Generic)
 
 instance Validity FailureBudgetStatus
 
 -- | What a budget has to say about its dependency.
 data FailureBudgetReport = FailureBudgetReport
-  { -- | How many failures fall within the window, up to the budget's limit.
-    failureBudgetReportFailures :: !Word,
+  { failureBudgetReportFailures :: !Word,
     failureBudgetReportStatus :: !FailureBudgetStatus
   }
   deriving (Show, Eq, Generic)

@@ -73,8 +73,6 @@ spec = do
     it "records the newest failure first" $
       recordFailure (t0 + seconds 1) (holding [t0])
         `shouldBe` holding [t0 + seconds 1, t0]
-    -- What bounds the budget by its settings, however often it is recorded
-    -- into.
     it "forgets the oldest failure once it keeps as many as it allows" $
       recordFailure (t0 + seconds 3) (holding [t0 + seconds 2, t0 + seconds 1, t0])
         `shouldBe` holding [t0 + seconds 3, t0 + seconds 2, t0 + seconds 1]
@@ -127,8 +125,6 @@ spec = do
           { failureBudgetReportFailures = 2,
             failureBudgetReportStatus = FailureBudgetStatusWithin
           }
-    -- Forgetting the oldest kept failures cannot hide an exhausted budget,
-    -- because the newest are the ones that decide.
     it "is exhausted by the newest failures however many came before" $
       failureBudgetReport (t0 + seconds 102) (recordAll (map (\n -> t0 + seconds n) [0 .. 102]))
         `shouldBe` FailureBudgetReport

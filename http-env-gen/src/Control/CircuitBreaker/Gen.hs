@@ -30,21 +30,11 @@ instance GenValid CircuitState where
   shrinkValid = shrinkValidStructurallyWithoutExtraFiltering
 
 instance GenValid CircuitBreakerSettings where
-  -- The threshold must be >= 1 and the reset timeout > 0 to be valid. We
-  -- reject a zero threshold rather than '(+ 1)' it: 'genValid @Word' produces
-  -- 'maxBound' with meaningful frequency, and 'maxBound + 1' wraps to 0, which
-  -- would generate an invalid value. The rejected value (exactly 0) is a
-  -- vanishingly small fraction of the 'Word' range, so this still produces the
-  -- extreme thresholds the generator is meant to cover.
+  -- Zero is rejected rather than added to, because adding one wraps 'maxBound'.
   genValid = do
     circuitBreakerSettingsFailureThreshold <- genValid `suchThat` (>= 1)
     circuitBreakerSettingsResetTimeout <- (abs <$> genValid) `suchThat` (> 0)
     pure CircuitBreakerSettings {..}
 
--- shrinkValidStructurally shrinks the fields and already keeps only valid
--- results (threshold >= 1, reset timeout > 0).
-
 instance GenValid Attempts where
-  -- Zero is rejected rather than added to, for the reason given for the
-  -- threshold above.
   genValid = Attempts <$> genValid `suchThat` (>= 1)

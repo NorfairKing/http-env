@@ -12,8 +12,7 @@ import qualified Data.Sequence as Seq
 import Test.QuickCheck (suchThat)
 
 instance GenValid FailureBudgetSettings where
-  -- Zero is rejected rather than added to: 'genValid @Word' produces
-  -- 'maxBound' often enough that adding one would wrap it to zero.
+  -- Zero is rejected rather than added to, because adding one wraps 'maxBound'.
   genValid = do
     failureBudgetSettingsFailures <- genValid `suchThat` (>= 1)
     failureBudgetSettingsWindow <- (abs <$> genValid) `suchThat` (> 0)

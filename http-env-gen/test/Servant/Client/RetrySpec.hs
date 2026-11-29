@@ -35,15 +35,12 @@ type NumberAPI = API.Header "X-Api-Key" Text :> Get '[JSON] Int
 
 spec :: Spec
 spec = do
-  -- A header of the application's own that carries a credential, which only a
-  -- policy extended with it knows to redact.
   let apiKeyPolicy :: LogPolicy
       apiKeyPolicy =
         defaultLogPolicy
           { logPolicyHeadersToRedact = Set.insert "X-Api-Key" defaultHeadersToRedact
           }
 
-  -- A 'FailureResponse' carrying the given status, as servant-client produces it.
   let failureResponseWith :: Status -> ClientError
       failureResponseWith status =
         FailureResponse
@@ -63,7 +60,6 @@ spec = do
               responseBody = ""
             }
 
-  -- The same, with a credential header on the request that the policy redacts.
   let failureResponseWithHeader :: Status -> ClientError
       failureResponseWithHeader status =
         case failureResponseWith status of
@@ -118,8 +114,6 @@ spec = do
             }
 
     it "drops a header nobody has vouched for" $
-      -- The policy is opt-in, so a header added elsewhere cannot start leaking
-      -- into logs just by existing.
       scrubClientError
         apiKeyPolicy
         ( InvalidContentTypeHeader
@@ -138,9 +132,7 @@ spec = do
               responseBody = ""
             }
 
-  -- These make real calls to a real local server, so the failures are genuine.
   describe "runClientMWithRetries" $ do
-    -- Answers every request with the given status, counting the requests.
     let withServer :: Status -> (IORef Int -> Oneshot.ClientEnv -> IO ()) -> IO ()
         withServer status act = do
           served <- newIORef 0
@@ -151,7 +143,6 @@ spec = do
           Warp.testWithApplication (pure application) $ \port ->
             act served (Oneshot.mkClientEnv man (BaseUrl Http "127.0.0.1" port ""))
 
-    -- A call that authenticates with a credential header the policy redacts.
     let numberClient :: Oneshot.ClientM Int
         numberClient = Oneshot.client (Proxy @NumberAPI) (Just "wnxczrmtabdywlrw")
 
@@ -177,8 +168,6 @@ spec = do
         (_, logs) <-
           runWriterLoggingT $
             runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelError) (limitRetries 3) numberClient clientEnv
-        -- Both the per-attempt trace and the terminal outcome are checked: the
-        -- credential must not appear in any of them.
         [() | (_, _, _, msg) <- logs, Text.isInfixOf "wnxczrmtabdywlrw" (TE.decodeUtf8Lenient (fromLogStr msg))]
           `shouldBe` []
         logs `shouldNotBe` []
@@ -194,8 +183,6 @@ spec = do
           _ -> expectationFailure "expected the server's own 404"
 
     it "logs an error at the error level the caller assigns" $
-      -- With every error mapped to error level, even a 404 is a fault worth
-      -- alerting.
       withServer status404 $ \_ clientEnv -> do
         (result, logs) <-
           runWriterLoggingT $
@@ -204,9 +191,6 @@ spec = do
         [() | (_, _, LevelError, _) <- logs] `shouldBe` [()]
 
     it "logs an error at warn when the caller assigns it a lower level" $
-      -- When the caller maps the 404 to warn (as a cache does for an upstream
-      -- miss), it is returned in-band and stays visible at warn level, but never
-      -- at error level (which would alert).
       withServer status404 $ \_ clientEnv -> do
         let errLevel = \case
               FailureResponse _ response | responseStatusCode response == status404 -> LevelWarn
@@ -230,14 +214,11 @@ spec = do
           _ -> expectationFailure "expected the server's own 404"
 
     it "still retries a retryable error regardless of its assigned level" $
-      -- The level only governs logging, not retrying: a retryable 5xx is still
-      -- retried even when mapped to a non-error level.
       withServer status503 $ \served clientEnv -> do
         (result, logs) <-
           runWriterLoggingT $
             runClientMWithRetries apiKeyPolicy Nothing Nothing (const LevelWarn) (limitRetries 2) numberClient clientEnv
         statusOf result `shouldBe` Just status503
-        -- limitRetries 2 means the initial attempt plus two retries.
         readIORef served `shouldReturn` 3
         [() | (_, _, LevelError, _) <- logs] `shouldBe` []
 
@@ -250,9 +231,6 @@ spec = do
           `shouldBe` [LevelWarn, LevelDebug, LevelWarn, LevelError]
 
     it "stops at the breaker's failure threshold rather than spending the whole retry budget" $
-      -- The threshold counts requests, so a retry budget larger than it cannot
-      -- outrun it, and the call reports what the dependency said rather than
-      -- the breaker's own fast-fail: it was attempted, three times.
       withServer status503 $ \served clientEnv -> do
         breaker <- newBreaker 3
         result <-
@@ -260,15 +238,12 @@ spec = do
             runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 10) numberClient clientEnv
         statusOf result `shouldBe` Just status503
         readIORef served `shouldReturn` 3
-        -- The breaker is open now, so the next call is not attempted at all.
         rejected <-
           runNoLoggingT $
             runClientMWithRetries apiKeyPolicy (Just breaker) Nothing (const LevelError) (limitRetries 10) numberClient clientEnv
         rejected `shouldBe` Left CircuitBreakerErrorOpen
         readIORef served `shouldReturn` 3
 
-    -- The server answered, so the dependency is up and the breaker must stay
-    -- closed however many of these it sees.
     it "does not count a response that says no against the breaker" $
       withServer status404 $ \served clientEnv -> do
         breaker <- newBreaker 1

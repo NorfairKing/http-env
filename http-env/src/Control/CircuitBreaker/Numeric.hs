@@ -1,10 +1,7 @@
 {-# LANGUAGE NumericUnderscores #-}
 
--- | Monomorphic numeric conversions, so that a change to an inferred type
--- cannot silently change what a conversion does.
---
--- Assumes a 64-bit platform, where an 'Int' holds every 'Word' and every
--- 'Int64'.
+-- | Monomorphic numeric conversions.
+-- Assumes a 64-bit platform, where an 'Int' holds every 'Word' and 'Int64'.
 module Control.CircuitBreaker.Numeric
   ( wordToInt,
     intToWord,

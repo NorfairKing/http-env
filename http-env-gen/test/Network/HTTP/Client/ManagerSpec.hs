@@ -60,8 +60,6 @@ spec = do
         response <- httpLbs request {requestHeaders = [("User-Agent", "something-else")]} man
         responseBody response `shouldBe` "some-agent"
 
-    -- Settings built with a modifier of their own keep it, so that a user
-    -- agent can be added to settings without knowing how they were built.
     it "keeps the request modifier of the settings it is given" $ do
       let inner =
             tlsManagerSettings

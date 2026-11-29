@@ -96,8 +96,6 @@ spec = do
       parseDuration "10x" `shouldBe` Left (DurationParseErrorUnknownUnit "x")
 
   describe "roundtrip" $ do
-    -- Parsing is a retraction of formatting: a rendered duration parses back to
-    -- something that renders identically.
     it "format-parse-format re-renders identically" $
       forAllValid $ \(seconds :: NominalDiffTime) -> do
         let rendered = formatDuration (Duration (abs seconds))

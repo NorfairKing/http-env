@@ -33,7 +33,6 @@ import Test.Syd
 
 type NumberAPI = Get '[JSON] Int
 
--- These make real calls to a real local server, so the failures are genuine.
 spec :: Spec
 spec = do
   let numberClient :: ClientM Int
@@ -41,7 +40,6 @@ spec = do
   let streamingNumberClient :: Streaming.ClientM Int
       streamingNumberClient = Streaming.client (Proxy @NumberAPI)
 
-  -- Answers every request with the given status, counting the requests.
   let serving :: IORef Int -> Status -> Application
       serving served status _ respond = do
         atomicModifyIORef' served (\n -> (n + 1, ()))
@@ -105,7 +103,6 @@ spec = do
         _ <- runNoLoggingT (callClient (servantClientEnv httpEnv baseUrl (const LevelError)) numberClient)
         readIORef served `shouldReturn` 3
 
-    -- One dependency, one breaker, whichever client calls it.
     it "shares the http env's breaker" $
       withServer status503 $ \served baseUrl -> do
         httpEnv <- newEnv 1 0
@@ -117,8 +114,6 @@ spec = do
           _ -> expectationFailure "expected the breaker the servant call opened to reject the plain call"
         readIORef served `shouldReturn` 1
 
-    -- Every failed request, the retried ones too, through the env the servant
-    -- client was given.
     it "counts each failed request against the http env's failure budget" $
       withServer status503 $ \_ baseUrl -> do
         httpEnv <- newEnv 10 2
@@ -162,7 +157,6 @@ spec = do
               }
         let clientEnv = servantClientEnv httpEnv {httpEnvTokenLimiter = Just limiter} baseUrl (const LevelError)
         runNoLoggingT (callClient clientEnv numberClient) `shouldReturn` Right 1
-        -- The one token is spent, so the next call waits for ever.
         result <- timeout 200000 (runNoLoggingT (callClient clientEnv numberClient))
         isNothing result `shouldBe` True
         readIORef served `shouldReturn` 1

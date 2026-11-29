@@ -1,14 +1,6 @@
 {-# LANGUAGE RankNTypes #-}
 
 -- | The servant analogue of 'Network.HTTP.Client.Env'.
---
--- A 'ClientEnv' bundles servant's own 'Servant.ClientEnv' (which carries the
--- manager and base URL) with the cross-cutting layers for a call: a retry
--- policy, an optional circuit breaker, an optional failure budget, and an
--- optional token (rate) limiter.
--- 'callClient' / 'callStreamingClient' run a servant request through them,
--- mirroring 'Network.HTTP.Client.Env.httpCall': the limiter gates the call, and
--- each attempt the retry policy makes goes through the breaker.
 module Servant.Client.Env
   ( ClientEnv (..),
     ClientRetryPolicy (..),
@@ -36,11 +28,7 @@ import Servant.Client.Retry
   )
 import qualified Servant.Client.Streaming as Streaming
 
--- | A retry policy usable in any 'MonadIO', wrapped in a newtype so it can live
--- in the 'ClientEnv' record (a bare @forall@ field would need
--- @ImpredicativeTypes@) and stay polymorphic in the caller's monad. Mirrors
--- 'Network.HTTP.Client.Env.HttpRetryPolicy'. A single attempt is just a
--- 'Control.Retry.limitRetries' 0 policy.
+-- | A retry policy usable in any 'MonadIO'.
 newtype ClientRetryPolicy = ClientRetryPolicy (forall m. (MonadIO m) => RetryPolicyM m)
 
 -- | Servant's 'Servant.ClientEnv' plus the layers every call goes through.
@@ -50,23 +38,12 @@ data ClientEnv = ClientEnv
     clientEnvCircuitBreaker :: !(Maybe CircuitBreakerEnv),
     clientEnvFailureBudget :: !(Maybe FailureBudgetEnv),
     clientEnvTokenLimiter :: !(Maybe TokenLimiter),
-    -- | The log level at which to report each client error (see
-    -- 'runClientMWithRetries'). Default to @const 'LevelError'@ (every error is
-    -- a fault); a cache pointed at an upstream maps an upstream behaving like a
-    -- cache (e.g. a 404 miss) to 'LevelWarn', so such outcomes stay visible
-    -- without generating error-level alerts.
+    -- | The log level of a call's final error.
     clientEnvErrorLogLevel :: !(Servant.ClientError -> LogLevel),
-    -- | What of each request and response may reach a log.
     clientEnvLogPolicy :: !LogPolicy
   }
 
--- | A servant 'ClientEnv' for a base URL, that goes through the same
--- name, manager, retry policy, breaker, failure budget, token limiter and log
--- policy as the given
--- 'HttpEnv'.
---
--- So that the servant client and the plain HTTP calls to one dependency share
--- its breaker and its budget, and one opens for both.
+-- | A 'ClientEnv' for a base URL, sharing every layer of the given 'HttpEnv'.
 servantClientEnv :: HttpEnv -> Servant.BaseUrl -> (Servant.ClientError -> LogLevel) -> ClientEnv
 servantClientEnv httpEnv baseUrl errorLogLevel =
   let HttpRetryPolicy policy = httpEnvRetryPolicy httpEnv
@@ -80,11 +57,7 @@ servantClientEnv httpEnv baseUrl errorLogLevel =
           clientEnvLogPolicy = httpEnvLogPolicy httpEnv
         }
 
--- | Run a one-shot servant request through the env's layers. The error channel
--- is a 'CircuitBreakerError': @'Left' 'CircuitBreakerErrorOpen'@ when the
--- breaker is open (the request is not attempted at all), or
--- @'Left' ('CircuitBreakerErrorUnderlying' clientError)@ for a real failure, so
--- callers can tell a fast-fail apart from a real failure.
+-- | Run a one-shot servant request through the env's layers.
 callClient ::
   (MonadIO m, MonadLogger m) =>
   ClientEnv ->
@@ -106,8 +79,7 @@ callStreamingClient env func = do
   let ClientRetryPolicy policy = clientEnvRetryPolicy env
   runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy func (clientEnvBase env)
 
--- | What the env has to say about its dependency right now, as
--- 'Network.HTTP.Client.Env.peekHttpEnv' says it.
+-- | As 'Network.HTTP.Client.Env.peekHttpEnv'.
 peekClientEnv :: (MonadIO m) => ClientEnv -> m HttpEnvReport
 peekClientEnv env = do
   circuit <- traverse peekCircuitBreaker (clientEnvCircuitBreaker env)

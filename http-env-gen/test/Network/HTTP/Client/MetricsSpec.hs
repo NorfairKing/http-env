@@ -31,9 +31,6 @@ spec = do
             httpEnvReportFailureBudget = budget
           }
 
-  -- Asserted as the whole scale in one go rather than a reading at a time,
-  -- because what the panel's thresholds are set against is the order and the
-  -- gaps, not any one of these numbers.
   -- [check:tag CircuitBreakerGaugeScale] A dashboard colours these four
   -- readings with thresholds of its own. A reading that moves, or a fifth
   -- one, needs a threshold step to match.
@@ -65,8 +62,6 @@ spec = do
         `shouldBe` [0.75, 0]
 
   describe "httpEnvSamples" $ do
-    -- No series rather than a one: a service with nothing to report on has no
-    -- dependency to report, which is not the same as one that is fine.
     it "reports nothing for a service with no envs" $
       map fst (httpEnvSamples "some_metric" []) `shouldBe` []
 

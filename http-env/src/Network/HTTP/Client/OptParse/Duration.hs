@@ -24,8 +24,7 @@ import qualified Data.Text as Text
 import Data.Time (NominalDiffTime)
 import Text.Read (readMaybe)
 
--- | Shown as the 'NominalDiffTime' it holds, so a default in the generated
--- documentation reads as seconds.
+-- | Shown as its 'NominalDiffTime', so a documented default reads as seconds.
 newtype Duration = Duration {unDuration :: NominalDiffTime}
   deriving (Eq)
   deriving newtype (Show)
@@ -71,10 +70,8 @@ renderDurationParseError = \case
       ]
 
 -- | A number followed by a unit, which defaults to seconds.
---
--- The number is read as a 'Scientific' and multiplied as a 'Rational' rather
--- than a 'Double', so that a large count of a large unit lands exactly on a
--- multiple of that unit.
+-- Multiplied as a 'Rational' rather than a 'Double', so that a large count of a
+-- large unit lands exactly on a multiple of that unit.
 parseDuration :: String -> Either DurationParseError Duration
 parseDuration s = do
   (num, unit) <- case span (\c -> Char.isDigit c || c == '.') s of

@@ -69,7 +69,6 @@ spec = do
             httpEnvOverridesFailureBudgetFailures = Just 3,
             httpEnvOverridesFailureBudgetWindow = Just 600
           }
-    -- Each refused for its own reason, whichever way the setting arrives.
     let refuses :: KeyMap.Key -> JSON.Value -> String -> Spec
         refuses key value reason =
           it (unwords ["refuses", show value, "for", show key]) $ do
@@ -81,7 +80,6 @@ spec = do
     refuses "circuit-breaker-reset-timeout" (JSON.String "0s") "the circuit-breaker reset timeout must be positive"
     refuses "failure-budget-failures" (JSON.Number 0) "the failure budget must allow at least one failure"
     refuses "failure-budget-window" (JSON.String "0s") "the failure budget window must be positive"
-    -- The smallest count each accepts, so that a check off by one shows.
     it "accepts one for every count" $
       parseFromConf
         [ ("attempts-per-request", JSON.Number 1),
@@ -219,8 +217,6 @@ spec = do
       shouldBeInvalid (BackoffFullJitter 0)
 
   describe "backoffPolicy" $
-    -- Full jitter waits a random time up to the base for the first retry, and
-    -- never less than half of it.
     it "waits between half the base and the base before the first retry" $ do
       delays <- simulatePolicy 2 (backoffPolicy (BackoffFullJitter 2))
       case [delay | (0, Just delay) <- delays] of
@@ -231,17 +227,11 @@ spec = do
     it "is valid" $
       shouldBeValid defaultHttpEnvSettings
 
-  -- A microsecond of backoff, so that the tests that retry do not wait.
   let fastSettings =
         defaultHttpEnvSettings
           { httpEnvSettingsBackoff = BackoffFullJitter 0.000001
           }
 
-  -- Every env built this way pairs a policy with a breaker, and the threshold
-  -- is what caps the requests, so the policy must not carry a limit of its own:
-  -- a smaller one would stop short of the threshold, a larger one would ask for
-  -- a tail the breaker can never admit. The caller passes only the backoff, so
-  -- this is the one place it can go wrong.
   describe "newHttpEnv" $ do
     it "guards the env with a breaker of the given name" $ do
       man <- newManager defaultManagerSettings
@@ -266,8 +256,6 @@ spec = do
                   }
           }
 
-    -- The original bug: one request that keeps failing spent the whole
-    -- threshold on its own retries and opened the breaker for every caller.
     it "leaves a default breaker closed after one request whose every attempt fails" $ do
       man <- newManager defaultManagerSettings
       env <-
@@ -294,8 +282,6 @@ spec = do
         let requests = 1 + length [() | (_, Just _) <- delays]
         requests `shouldBe` wordToInt attempts
 
-    -- A header the policy allows has to survive into the exception a caller
-    -- reads, because a caller may read it there: a quota header, for one.
     it "scrubs the failures of its calls with the log policy it is given" $ do
       man <- newManager defaultManagerSettings
       let policy :: LogPolicy

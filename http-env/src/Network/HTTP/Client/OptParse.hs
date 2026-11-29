@@ -3,19 +3,8 @@
 {-# LANGUAGE NumericUnderscores #-}
 
 -- | Configuration for 'Network.HTTP.Client.Env.HttpEnv'.
---
--- Kept in its own module (rather than next to 'HttpEnv') so that the
--- 'opt-env-conf' dependency does not reach the modules that import the
--- runtime 'HttpEnv' alone.
---
--- Settings are hierarchical: one global block of 'HttpEnvSettings', with
--- defaults, shared by every dependency, and one block of 'HttpEnvOverrides'
--- per dependency, which an application places wherever that dependency is
--- configured.
--- A dependency's block defaults to the application's own choice for it, and
--- what neither sets comes from the global block.
--- Overrides are parsed as optional fields and applied after parsing, because
--- opt-env-conf cannot use one parsed value as another's default.
+-- Overrides are applied after parsing, because opt-env-conf cannot use one
+-- parsed value as another's default.
 module Network.HTTP.Client.OptParse
   ( HttpEnvSettings (..),
     defaultHttpEnvSettings,
@@ -51,10 +40,6 @@ import Network.HTTP.Client.OptParse.Duration (Duration (..), parseDuration, rend
 import OptEnvConf
 
 -- | Everything about how one dependency is called that an operator may tune.
---
--- Plain data, so that what a process runs with can be printed.
--- What cannot be data, such as how a result is classified or how loudly an
--- error is logged, is an argument of the transport instead.
 data HttpEnvSettings = HttpEnvSettings
   { httpEnvSettingsAttemptsPerRequest :: !Attempts,
     httpEnvSettingsBackoff :: !Backoff,
@@ -65,8 +50,7 @@ data HttpEnvSettings = HttpEnvSettings
 
 instance Validity HttpEnvSettings
 
--- | What a dependency is called with when the application chooses nothing
--- for it.
+-- | What a dependency is called with when the application chooses nothing.
 defaultHttpEnvSettings :: HttpEnvSettings
 defaultHttpEnvSettings =
   HttpEnvSettings
@@ -78,17 +62,14 @@ defaultHttpEnvSettings =
 
 -- | How long to wait between the attempts of one call.
 data Backoff
-  = -- | A random wait between none and the given base doubled once per
-    -- attempt so far, so that callers that failed together do not retry
-    -- together.
+  = -- | A random wait up to the base doubled once per attempt so far.
     BackoffFullJitter !NominalDiffTime
   deriving (Show, Eq, Generic)
 
 instance Validity Backoff where
   validate = validateBackoff
 
--- Top-level so that the 'ListLit' mutation dropping 'genericValidate' can be
--- disabled precisely: a duration is always valid, so dropping it is equivalent.
+-- Equivalent: genericValidate of a duration is always valid.
 validateBackoff :: Backoff -> Validation
 validateBackoff backoff@(BackoffFullJitter base) =
   mconcat
@@ -102,9 +83,7 @@ backoffPolicy :: (MonadIO m) => Backoff -> RetryPolicyM m
 backoffPolicy = \case
   BackoffFullJitter base -> fullJitterBackoff (round (base * 1_000_000))
 
--- | What an operator set of an 'HttpEnvSettings', field by field.
---
--- 'Nothing' leaves the field as whatever it would otherwise be.
+-- | What an operator set of an 'HttpEnvSettings'; 'Nothing' leaves a field be.
 data HttpEnvOverrides = HttpEnvOverrides
   { httpEnvOverridesAttemptsPerRequest :: !(Maybe Attempts),
     httpEnvOverridesBackoffBase :: !(Maybe NominalDiffTime),
@@ -118,11 +97,8 @@ data HttpEnvOverrides = HttpEnvOverrides
 instance Validity HttpEnvOverrides where
   validate = validateHttpEnvOverrides
 
--- Top-level so that the 'ListLit' mutation dropping 'genericValidate' can be
--- disabled precisely: it checks only the attempts, which the declaration of
--- 'Attempts's own validity checks too.
---
--- Matched positionally on purpose, as in 'applyHttpEnvOverrides'.
+-- Equivalent: genericValidate checks only the attempts, which this checks too.
+-- Matched positionally so that a new field fails to compile here.
 validateHttpEnvOverrides :: HttpEnvOverrides -> Validation
 validateHttpEnvOverrides overrides@(HttpEnvOverrides _ backoffBase threshold resetTimeout failures window) =
   mconcat
@@ -149,8 +125,7 @@ noHttpEnvOverrides =
 
 -- | Set every field the overrides set, and leave the others.
 applyHttpEnvOverrides :: HttpEnvOverrides -> HttpEnvSettings -> HttpEnvSettings
--- Matched positionally on purpose: a record pattern would silently ignore a
--- field added later, where this fails to compile until it is applied here.
+-- Matched positionally so that a new field fails to compile here.
 applyHttpEnvOverrides (HttpEnvOverrides attempts backoffBase threshold resetTimeout failures window) settings =
   let orElse :: Maybe a -> a -> a
       orElse = flip fromMaybe
@@ -179,16 +154,9 @@ applyHttpEnvOverrides (HttpEnvOverrides attempts backoffBase threshold resetTime
               }
         }
 
--- | What one dependency is called with, field by field: its own block wins
--- over the global settings.
---
--- An application's own choice for a dependency belongs in the defaults of
--- that dependency's block ('httpEnvOverridesParser'), so that an operator's
--- block replaces it field by field and the global settings fill in the rest.
+-- | What one dependency is called with: its own block wins over the global one.
 resolveHttpEnvSettings ::
-  -- | The global settings, shared by every dependency.
   HttpEnvSettings ->
-  -- | This dependency's own block.
   HttpEnvOverrides ->
   HttpEnvSettings
 resolveHttpEnvSettings global own = applyHttpEnvOverrides own global
@@ -212,18 +180,12 @@ instance HasParser HttpEnvSettings where
     (`applyHttpEnvOverrides` defaultHttpEnvSettings)
       <$> httpEnvOverridesParser (fullHttpEnvOverrides defaultHttpEnvSettings)
 
--- | A dependency's block, defaulting to the given overrides: the
--- application's own choice for that dependency.
---
--- A field the given overrides leave unset has no default here, and falls
--- back to the global settings ('resolveHttpEnvSettings').
---
--- Each field is checked after reading rather than in the reader, so that the
--- check holds for a configuration file too, which a reader is never given.
+-- | A dependency's block, defaulting to the application's choice for it.
 httpEnvOverridesParser :: HttpEnvOverrides -> Parser HttpEnvOverrides
 httpEnvOverridesParser (HttpEnvOverrides attempts backoffBase threshold resetTimeout failures window) =
-  let -- Optional without a default, or always set with one.
-      field :: (Show a) => Maybe a -> (a -> Either HttpEnvOverridesError b) -> [Builder a] -> Parser (Maybe b)
+  -- Checked after reading rather than in the reader, so that the check also
+  -- holds for a configuration file, which a reader is never given.
+  let field :: (Show a) => Maybe a -> (a -> Either HttpEnvOverridesError b) -> [Builder a] -> Parser (Maybe b)
       field mDefault validateField builders =
         let checked = checkMapEither (first renderHttpEnvOverridesError . validateField)
          in case mDefault of
@@ -299,12 +261,7 @@ renderHttpEnvOverridesError = \case
   HttpEnvOverridesErrorNoFailures -> "the failure budget must allow at least one failure"
   HttpEnvOverridesErrorWindowNotPositive -> "the failure budget window must be positive"
 
--- | Build a live 'HttpEnv' from a name, settings, a log policy and a manager.
---
--- Each call constructs a /fresh/ circuit breaker (named for the dependency it
--- guards, see 'newCircuitBreaker') and a fresh failure budget, so separate
--- dependencies (separate 'newHttpEnv' calls) get isolated breakers and budgets
--- even when they share the same settings.
+-- | A live 'HttpEnv' with a fresh circuit breaker and failure budget.
 newHttpEnv :: (MonadLoggerIO m) => Text -> HttpEnvSettings -> LogPolicy -> Manager -> m HttpEnv
 newHttpEnv envName settings logPolicy manager = do
   breaker <- newCircuitBreaker envName (httpEnvSettingsCircuitBreaker settings)
