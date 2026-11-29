@@ -1,0 +1,102 @@
+cabal-version: 1.12
+
+-- This file has been generated from package.yaml by hpack version 0.38.3.
+--
+-- see: https://github.com/sol/hpack
+
+name:           http-env-gen
+version:        0.0.0.0
+synopsis:       Generators and tests for http-env
+category:       Testing
+homepage:       https://github.com/NorfairKing/http-env#readme
+bug-reports:    https://github.com/NorfairKing/http-env/issues
+author:         Tom Sydney Kerckhove
+maintainer:     syd@cs-syd.eu
+copyright:      Copyright (c) 2026 Tom Sydney Kerckhove
+license:        AllRightsReserved
+license-file:   LICENSE
+build-type:     Simple
+extra-source-files:
+    LICENSE
+    CHANGELOG.md
+    test_resources/http-env-settings.txt
+    test_resources/http-settings.txt
+
+source-repository head
+  type: git
+  location: https://github.com/NorfairKing/http-env
+
+library
+  exposed-modules:
+      Control.CircuitBreaker.Gen
+      Control.FailureBudget.Gen
+      Network.HTTP.Client.OptParse.Gen
+  other-modules:
+      Paths_http_env_gen
+  hs-source-dirs:
+      src
+  ghc-options: -Wall -Wincomplete-uni-patterns -Wincomplete-record-updates -Wpartial-fields -Widentities -Wredundant-constraints -Wcpp-undef -Wunused-packages
+  build-depends:
+      QuickCheck
+    , base >=4.7 && <5
+    , containers
+    , genvalidity
+    , genvalidity-containers
+    , genvalidity-time
+    , http-env
+  default-language: Haskell2010
+
+test-suite http-env-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  other-modules:
+      Control.CircuitBreaker.RetrySpec
+      Control.CircuitBreakerSpec
+      Control.FailureBudgetSpec
+      Network.HTTP.Client.EnvSpec
+      Network.HTTP.Client.LogPolicySpec
+      Network.HTTP.Client.ManagerSpec
+      Network.HTTP.Client.MetricsSpec
+      Network.HTTP.Client.OptParse.DurationSpec
+      Network.HTTP.Client.OptParseSpec
+      Network.HTTP.Client.RetrySpec
+      Servant.Client.EnvSpec
+      Servant.Client.RetrySpec
+      Spec
+      Paths_http_env_gen
+  hs-source-dirs:
+      test
+  ghc-options: -Wall -Wincomplete-uni-patterns -Wincomplete-record-updates -Wpartial-fields -Widentities -Wredundant-constraints -Wcpp-undef -Wunused-packages -threaded -rtsopts "-with-rtsopts=-N"
+  build-tool-depends:
+      sydtest-discover:sydtest-discover
+  build-depends:
+      QuickCheck
+    , aeson
+    , autodocodec
+    , base >=4.7 && <5
+    , bytestring
+    , containers
+    , genvalidity-sydtest
+    , genvalidity-time
+    , http-client
+    , http-client-tls
+    , http-env
+    , http-env-gen
+    , http-types
+    , monad-logger
+    , opt-env-conf
+    , opt-env-conf-test
+    , prometheus
+    , retry
+    , servant
+    , servant-client
+    , servant-client-core
+    , streaming-commons
+    , sydtest
+    , text
+    , time
+    , token-limiter-concurrent
+    , unliftio
+    , wai
+    , warp
+  default-language: Haskell2010

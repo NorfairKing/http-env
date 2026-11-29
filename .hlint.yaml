@@ -1,0 +1,407 @@
+# Includes every rule from https://github.com/NorfairKing/haskell-dangerous-functions/
+- group: { name: future, enabled: true }
+- group: { name: use-th-quotes, enabled: true }
+
+- ignore:
+    name: "Use newtype instead of data"
+- ignore:
+    name: "Use underscore"
+- ignore:
+    name: "Use const"
+- ignore:
+    name: "Use record patterns"
+- ignore:
+    name: "Use when"
+- ignore:
+    name: "Use uncurry"
+- ignore:
+    name: "Use join"
+- ignore:
+    name: "Use unless"
+- ignore:
+    name: "Use fmap"
+- ignore:
+    name: "Use bimap"
+- ignore:
+    name: "Use <&>"
+- ignore:
+    name: "Use &&"
+- ignore:
+    name: "Use ||"
+- ignore:
+    name: "Use ++"
+- ignore:
+    name: "Use :"
+- ignore:
+    name: "Use <$>"
+- ignore:
+    name: "Use tuple-section"
+- ignore:
+    name: "Functor law"
+- ignore:
+    name: "Replace case with maybe"
+# An explicit case on a sum type is the house style: it says which constructors
+# exist, and adding one forces every site to be reconsidered.
+- ignore:
+    name: "Use for_"
+- ignore:
+    name: "Use traverse_"
+- ignore:
+    name: "Replace case with fromMaybe"
+- ignore:
+    name: "Avoid lambda"
+- ignore:
+    name: "Avoid lambda using `infix`"
+
+- modules:
+    - name: Data.ByteString.Char8
+      within: []
+      message: "Don't use Char8, use proper text encoding instead."
+    - name: Data.ByteString.Lazy.Char8
+      within: []
+      message: "Don't use Char8, use proper text encoding instead."
+    - name: Control.Lens
+      within: []
+      message: "Avoid lenses; they aren't used in this codebase."
+    - name: Data.Text
+      as:
+        - Text
+      importStyle: explicitOrQualified
+    - name: Data.ByteString
+      as:
+        - SB
+        - ByteString
+      importStyle: explicitOrQualified
+    - name: Data.ByteString.Lazy
+      as:
+        - LB
+      importStyle: explicitOrQualified
+    - name: Data.Map.Strict
+      as: [Map]
+      importStyle: explicitOrQualified
+    - name: Data.Set
+      as: [Set]
+      importStyle: explicitOrQualified
+    - name: Data.List.NonEmpty
+      as: [NE, NonEmpty]
+      importStyle: explicitOrQualified
+    - name: Data.Aeson
+      as: [JSON]
+
+# Note: every entry here needs a 'within', otherwise it does nothing.
+- functions:
+    # Partial list and text functions.
+    - name: Data.List.head
+      message: "Partial function. Use 'listToMaybe' instead."
+      within: []
+    - name: Data.List.tail
+      message: "Partial function. Use pattern matching instead."
+      within: []
+    - name: Data.List.init
+      message: "Partial function. Use 'NonEmpty' or pattern matching instead."
+      within: []
+    - name: Data.List.last
+      message: "Partial function. Use 'NonEmpty' or pattern matching instead."
+      within: []
+    - name: "Data.List.!!"
+      message: "Partial function. Use 'lookup' or 'Map' instead."
+      within: []
+    - name: Data.List.genericIndex
+      message: "Partial function. Use 'lookup' or 'Map' instead."
+      within: []
+    - name: Data.Text.head
+      message: "Partial function. Use 'Text.uncons' instead."
+      within: []
+    - name: Data.Text.tail
+      message: "Partial function. Use 'Text.uncons' instead."
+      within: []
+    - name: Data.Text.init
+      message: "Partial function. Use 'Text.unsnoc' instead."
+      within: []
+    - name: Data.Text.last
+      message: "Partial function. Use 'Text.unsnoc' instead."
+      within: []
+    - name: Prelude.minimum
+      message: "Partial function. Use 'Foldable1.minimum' with 'NonEmpty' instead."
+      within: []
+    - name: Prelude.maximum
+      message: "Partial function. Use 'Foldable1.maximum' with 'NonEmpty' instead."
+      within: []
+    - name: minimumBy
+      message: "Partial function. Use pattern matching instead."
+      within: []
+    - name: maximumBy
+      message: "Partial function. Use pattern matching instead."
+      within: []
+    - name: foldl1
+      message: "Partial function. Use 'Foldable1' with 'NonEmpty' instead."
+      within: []
+    - name: foldr1
+      message: "Partial function. Use 'Foldable1' with 'NonEmpty' instead."
+      within: []
+    - name: scanl1
+      message: "Partial function. Use pattern matching instead."
+      within: []
+    - name: scanr1
+      message: "Partial function. Use pattern matching instead."
+      within: []
+    - name: "Data.Map.!"
+      message: "Partial. Use 'Map.lookup' or 'Map.findWithDefault' instead."
+      within: []
+    - name: "Data.Map.Strict.!"
+      message: "Partial. Use 'Map.lookup' or 'Map.findWithDefault' instead."
+      within: []
+    - name: Data.List.NonEmpty.fromList
+      message: "Partial function. Use 'NE.nonEmpty' instead."
+      within: []
+    - name: fromJust
+      message: "Partial function. Use pattern matching or 'maybe' instead."
+      within: []
+    - name: read
+      message: "Partial function. Use 'readMaybe' from Text.Read instead."
+      within: []
+    - name: reads
+      message: "You probably want 'readMaybe' from Text.Read instead."
+      within: []
+
+    # Partial arithmetic.
+    - name: quot
+      message: "Partial: fails on division by zero, overflows with minBound/-1."
+      within: []
+    - name: div
+      message: "Partial: fails on division by zero, overflows with minBound/-1."
+      # It divides by nonzero constants only.
+      within: [Network.HTTP.Client.OptParse.Duration]
+    - name: rem
+      message: "Partial: fails on division by zero."
+      within: []
+    - name: mod
+      message: "Partial: fails on division by zero."
+      within: []
+    - name: divMod
+      message: "Partial: fails on division by zero, overflows with minBound/-1."
+      within: []
+    - name: quotRem
+      message: "Partial: fails on division by zero, overflows with minBound/-1."
+      within: []
+    - name: GHC.Enum.pred
+      message: "Partial function. Can fail at minBound."
+      within: []
+    - name: GHC.Enum.succ
+      message: "Partial function. Can fail at maxBound."
+      within: []
+    - name: GHC.Enum.toEnum
+      message: "Partial function. Use bounded checks instead."
+      within: []
+
+    # Errors and abrupt termination.
+    - name: Prelude.error
+      message: "Use proper error handling instead."
+      within: []
+    - name: errorWithoutStackTrace
+      message: "Use proper error handling instead."
+      within: []
+    - name: throw
+      message: "Don't throw from pure code. Use 'throwIO' instead."
+      within: []
+    - name: System.Exit.exitWith
+      message: "Abrupt termination. Use 'die' with a message instead."
+      within: []
+    - name: System.Exit.exitFailure
+      message: "Abrupt termination. Use 'die' with a message instead."
+      within: []
+
+    # Unsafe.
+    - name: unsafePerformIO
+      message: "Unsafe. Avoid unless absolutely necessary."
+      within: []
+    - name: unsafeDupablePerformIO
+      message: "Unsafe. Avoid unless absolutely necessary."
+      within: []
+    - name: unsafeInterleaveIO
+      message: "Unsafe lazy IO. Avoid unless absolutely necessary."
+      within: []
+    - name: unsafeCoerce
+      message: "Unsafe. Avoid unless absolutely necessary."
+      within: []
+
+    # Space leaks and lazy IO.
+    - name: foldl
+      message: "Lazy accumulator causes space leaks. Use 'foldl'' instead."
+      within: []
+    - name: Data.Foldable.foldMap
+      message: "Lazy accumulator causes space leaks. Use 'foldMap'' instead."
+      within: []
+    - name: modifyIORef
+      message: "Lazy; causes space leaks. Use 'modifyIORef'' instead."
+      within: []
+    - name: System.IO.hGetContents
+      message: "Lazy IO. Read strictly with ByteString/Text instead."
+      within: []
+    - name: Data.Text.IO.readFile
+      message: "Guesses the encoding and reads lazily. Use ByteString.readFile and decode explicitly."
+      within: []
+    - name: Data.Text.Encoding.decodeUtf8
+      message: "Throws on invalid UTF-8. Use 'decodeUtf8'' or 'decodeUtf8Lenient' instead."
+      within: []
+
+    # Confusing.
+    - name: either
+      message: "Confusing. Use an explicit case-match on the 'Either' instead."
+      within: []
+    - name: nub
+      message: "O(n^2). Use a 'Set' instead."
+      within: []
+    - name: "return"
+      message: "Deprecated. Use 'pure' instead."
+      within: []
+    - name: fromIntegral
+      message: "Polymorphic conversion can silently overflow or truncate. Use a monomorphic conversion."
+      # The one module of monomorphic conversions, which everything else uses.
+      within: [Control.CircuitBreaker.Numeric]
+
+    # Debugging leftovers.
+    - name: trace
+      message: "Debugging only. Remove before committing."
+      within: []
+    - name: traceShow
+      message: "Debugging only. Remove before committing."
+      within: []
+    - name: traceShowId
+      message: "Debugging only. Remove before committing."
+      within: []
+    - name: traceM
+      message: "Debugging only. Remove before committing."
+      within: []
+    - name: traceShowM
+      message: "Debugging only. Remove before committing."
+      within: []
+
+    # Testing.
+    - name: Test.QuickCheck.generate
+      message: "Use 'forAllValid' instead: generate a property-test input, not a one-off random value."
+      within: []
+    - name: "==>"
+      message: "Don't filter iterations; bake the precondition into the generator instead."
+      within: []
+    - name: "==="
+      message: "Use 'shouldBe' instead, for an exact and readable assertion."
+      within: []
+
+    # The rest of haskell-dangerous-functions.
+    - name: unsafeFixIO
+      message: "Unsafe. Avoid unless absolutely necessary."
+      within: []
+    - name: forkIO
+      message: "Very hard to get right. Use the async library instead."
+      within: []
+    - name: forkProcess
+      message: "Mostly impossible to get right. Rethink what you are doing."
+      within: []
+    - name: undefined
+      message: "Purposely fails. Deal with errors appropriately instead."
+      within: []
+    - name: Data.List.genericLength
+      message: "Polymorphic result type that can silently overflow."
+      within: []
+    - name: Data.Text.maximum
+      message: "Partial function. Fails on empty text."
+      within: []
+    - name: Data.Text.minimum
+      message: "Partial function. Fails on empty text."
+      within: []
+    - name: GHC.Enum.fromEnum
+      message: "Does not do what you think it does."
+      within: []
+    - name: GHC.Enum.enumFrom
+      message: "Does not do what you think it does, depending on the type."
+      within: []
+    - name: GHC.Enum.enumFromThen
+      message: "Does not do what you think it does, depending on the type."
+      within: []
+    - name: GHC.Enum.enumFromTo
+      message: "Does not do what you think it does, depending on the type."
+      within: []
+    - name: GHC.Enum.enumFromThenTo
+      message: "Does not do what you think it does, depending on the type."
+      within: []
+    - name: unless
+      message: "Really confusing. Use 'when' instead."
+      within: []
+    - name: Data.Foldable.sum
+      message: "Lazy accumulator causes space leaks."
+      within: []
+    - name: Data.Foldable.product
+      message: "Lazy accumulator causes space leaks."
+      within: []
+    - name: realToFrac
+      message: "Does unexpected things. See https://github.com/NorfairKing/haskell-WAT#real-double"
+      within: [Control.CircuitBreaker.Numeric]
+    - name: "Data.Ratio.%"
+      message: "Constructs rationals, which is either wrong or a bad idea."
+      within: []
+    - name: System.IO.putChar
+      message: "Don't use String for command-line output."
+      within: []
+    - name: System.IO.putStr
+      message: "Don't use String for command-line output."
+      within: []
+    - name: System.IO.putStrLn
+      message: "Don't use String for command-line output."
+      within: []
+    - name: System.IO.print
+      message: "Don't use String for command-line output."
+      within: []
+    - name: System.IO.getChar
+      message: "Don't use String for command-line input."
+      within: []
+    - name: System.IO.getLine
+      message: "Don't use String for command-line input."
+      within: []
+    - name: System.IO.getContents
+      message: "Lazy IO, and String for command-line input."
+      within: []
+    - name: System.IO.interact
+      message: "Don't use String for command-line input."
+      within: []
+    - name: System.IO.readIO
+      message: "Don't use String for command-line input."
+      within: []
+    - name: System.IO.readLn
+      message: "Don't use String for command-line input."
+      within: []
+    - name: System.IO.readFile
+      message: "Don't use String to interact with files."
+      within: []
+    - name: System.IO.writeFile
+      message: "Don't use String to interact with files."
+      within: []
+    - name: System.IO.appendFile
+      message: "Don't use String to interact with files."
+      within: []
+    - name: Data.Text.IO.Lazy.readFile
+      message: "Guesses the encoding and reads lazily. Use ByteString.readFile and decode explicitly."
+      within: []
+    - name: fromInteger
+      message: "Polymorphic conversion can silently overflow or truncate. Use a monomorphic conversion."
+      within: []
+
+- extensions:
+    - name: DeriveAnyClass
+      message: "Can produce unexpected runtime behavior. Use explicit instances or DerivingVia."
+      within: []
+    - name: DisambiguateRecordFields
+      message: "Causes confusion. Use qualified imports or hiding instead."
+      within: []
+    - name: DuplicateRecordFields
+      message: "Causes ambiguous field access. Use unique field names."
+      within: []
+    - name: NamedFieldPuns
+      message: "Reduces clarity. Use explicit record field syntax."
+      within: []
+    - name: TupleSections
+      message: "Reduces clarity. Use explicit lambdas or functions."
+      within: []
+    - name: OverloadedLabels
+      message: "Not used in this codebase."
+      within: []

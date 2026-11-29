@@ -1,0 +1,113 @@
+[36mUsage: [m[33mexample[m [36m[[m[37m--attempts-per-request[m [33mCOUNT[m[36m][m [36m[[m[37m--backoff-base[m [33mDURATION[m[36m][m [36m[[m[37m--circuit-breaker-failure-threshold[m [33mCOUNT[m[36m][m [36m[[m[37m--circuit-breaker-reset-timeout[m [33mDURATION[m[36m][m [36m[[m[37m--failure-budget-failures[m [33mCOUNT[m[36m][m [36m[[m[37m--failure-budget-window[m [33mDURATION[m[36m][m
+
+[36mAll settings[m:
+  [34mShow this help text[m
+  switch: [37m-h[m[36m|[m[37m--help[m
+
+  [34mOutput version information[m
+  switch: [37m--version[m
+
+  [34mRequests per call, retries included[m
+  option: [37m--attempts-per-request[m [33mCOUNT[m
+  env: [37mATTEMPTS_PER_REQUEST[m [33mCOUNT[m
+  config:
+    [37mattempts-per-request[m: # [32mor null[m
+      [33m<integer>[m # [32m64 bit unsigned integer[m
+
+  [34mBase delay of the backoff between attempts[m
+  option: [37m--backoff-base[m [33mDURATION[m
+  env: [37mBACKOFF_BASE[m [33mDURATION[m
+  config:
+    [37mbackoff-base[m: # [32many of[m
+      [ [33mnull[m
+      , [33m<string>[m
+      , [33m<integer>[m # [32m64 bit signed integer[m
+      ]
+
+  [34mConsecutive failed requests that open the circuit breaker[m
+  option: [37m--circuit-breaker-failure-threshold[m [33mCOUNT[m
+  env: [37mCIRCUIT_BREAKER_FAILURE_THRESHOLD[m [33mCOUNT[m
+  config:
+    [37mcircuit-breaker-failure-threshold[m: # [32mor null[m
+      [33m<integer>[m # [32m64 bit unsigned integer[m
+
+  [34mHow long the circuit breaker stays open before a probe[m
+  option: [37m--circuit-breaker-reset-timeout[m [33mDURATION[m
+  env: [37mCIRCUIT_BREAKER_RESET_TIMEOUT[m [33mDURATION[m
+  config:
+    [37mcircuit-breaker-reset-timeout[m: # [32many of[m
+      [ [33mnull[m
+      , [33m<string>[m
+      , [33m<integer>[m # [32m64 bit signed integer[m
+      ]
+
+  [34mFailed requests within the window that report a dependency as unwell[m
+  option: [37m--failure-budget-failures[m [33mCOUNT[m
+  env: [37mFAILURE_BUDGET_FAILURES[m [33mCOUNT[m
+  config:
+    [37mfailure-budget-failures[m: # [32mor null[m
+      [33m<integer>[m # [32m64 bit unsigned integer[m
+
+  [34mHow long a failed request counts towards the failure budget[m
+  option: [37m--failure-budget-window[m [33mDURATION[m
+  env: [37mFAILURE_BUDGET_WINDOW[m [33mDURATION[m
+  config:
+    [37mfailure-budget-window[m: # [32many of[m
+      [ [33mnull[m
+      , [33m<string>[m
+      , [33m<integer>[m # [32m64 bit signed integer[m
+      ]
+
+[36mOptions[m:
+  [37m-h[m[36m|[m[37m--help[m                           [34mShow this help text[m                                                 
+  [37m--version[m                           [34mOutput version information[m                                          
+  [37m--attempts-per-request[m              [34mRequests per call, retries included[m                                 
+  [37m--backoff-base[m                      [34mBase delay of the backoff between attempts[m                          
+  [37m--circuit-breaker-failure-threshold[m [34mConsecutive failed requests that open the circuit breaker[m           
+  [37m--circuit-breaker-reset-timeout[m     [34mHow long the circuit breaker stays open before a probe[m              
+  [37m--failure-budget-failures[m           [34mFailed requests within the window that report a dependency as unwell[m
+  [37m--failure-budget-window[m             [34mHow long a failed request counts towards the failure budget[m         
+
+[36mEnvironment Variables[m:
+  [37mATTEMPTS_PER_REQUEST[m [33mCOUNT[m                [34mRequests per call, retries included[m                                 
+  [37mBACKOFF_BASE[m [33mDURATION[m                     [34mBase delay of the backoff between attempts[m                          
+  [37mCIRCUIT_BREAKER_FAILURE_THRESHOLD[m [33mCOUNT[m   [34mConsecutive failed requests that open the circuit breaker[m           
+  [37mCIRCUIT_BREAKER_RESET_TIMEOUT[m [33mDURATION[m    [34mHow long the circuit breaker stays open before a probe[m              
+  [37mFAILURE_BUDGET_FAILURES[m [33mCOUNT[m             [34mFailed requests within the window that report a dependency as unwell[m
+  [37mFAILURE_BUDGET_WINDOW[m [33mDURATION[m            [34mHow long a failed request counts towards the failure budget[m         
+
+[36mConfiguration Values[m:
+  [34mRequests per call, retries included[m
+  [37mattempts-per-request[m:
+    # [32mor null[m
+    [33m<integer>[m # [32m64 bit unsigned integer[m
+  [34mBase delay of the backoff between attempts[m
+  [37mbackoff-base[m:
+    # [32many of[m
+    [ [33mnull[m
+    , [33m<string>[m
+    , [33m<integer>[m # [32m64 bit signed integer[m
+    ]
+  [34mConsecutive failed requests that open the circuit breaker[m
+  [37mcircuit-breaker-failure-threshold[m:
+    # [32mor null[m
+    [33m<integer>[m # [32m64 bit unsigned integer[m
+  [34mHow long the circuit breaker stays open before a probe[m
+  [37mcircuit-breaker-reset-timeout[m:
+    # [32many of[m
+    [ [33mnull[m
+    , [33m<string>[m
+    , [33m<integer>[m # [32m64 bit signed integer[m
+    ]
+  [34mFailed requests within the window that report a dependency as unwell[m
+  [37mfailure-budget-failures[m:
+    # [32mor null[m
+    [33m<integer>[m # [32m64 bit unsigned integer[m
+  [34mHow long a failed request counts towards the failure budget[m
+  [37mfailure-budget-window[m:
+    # [32many of[m
+    [ [33mnull[m
+    , [33m<string>[m
+    , [33m<integer>[m # [32m64 bit signed integer[m
+    ]
+

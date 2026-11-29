@@ -1,0 +1,59 @@
+name: http-env
+version: 0.0.0.0
+github: NorfairKing/http-env
+synopsis: Outbound HTTP to one dependency at a time, with retries, a circuit breaker and a failure budget
+description: ! 'Call a dependency through an env that holds its retries, circuit breaker,
+  failure budget, rate limiter and log policy, configured once per process.
+
+
+  For more info, see <https://github.com/NorfairKing/http-env the readme>.'
+category: Network
+author: Tom Sydney Kerckhove
+maintainer: syd@cs-syd.eu
+copyright: Copyright (c) 2026 Tom Sydney Kerckhove
+license: AllRightsReserved
+license-file: LICENSE
+
+extra-source-files:
+- LICENSE
+- CHANGELOG.md
+
+ghc-options:
+- -Wall
+- -Wincomplete-uni-patterns
+- -Wincomplete-record-updates
+- -Wpartial-fields
+- -Widentities
+- -Wredundant-constraints
+- -Wcpp-undef
+- -Wunused-packages
+
+dependencies:
+- base >= 4.7 && < 5
+
+library:
+  source-dirs: src
+  dependencies:
+  - bytestring
+  - containers
+  - autodocodec
+  - deepseq
+  - http-client
+  - http-client-tls
+  - http-types
+  - monad-logger
+  - network-uri
+  - opt-env-conf
+  - pretty-show
+  - prometheus
+  - retry
+  - scientific
+  - servant-client
+  - servant-client-core
+  - text
+  - time
+  - token-limiter-concurrent
+  - unliftio
+  - validity
+  - validity-containers
+  - validity-time
