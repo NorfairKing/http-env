@@ -39,7 +39,7 @@ import Network.HTTP.Client (Manager)
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.CircuitBreaker.Retry (Attempts (..), defaultAttempts, limitAttempts)
 import Network.HTTP.Env.FailureBudget
-import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpRetryPolicy (..))
+import Network.HTTP.Env.HttpClient (HttpEnv (..))
 import Network.HTTP.Env.LogPolicy (LogPolicy)
 import Network.HTTP.Env.Numeric (nominalDiffTimeToMicros)
 import Network.HTTP.Env.OptParse.Duration (Duration (..), parseDuration, renderDurationParseError)
@@ -471,10 +471,8 @@ newHttpEnv envName settings logPolicy manager = do
     HttpEnv
       { httpEnvManager = manager,
         httpEnvRetryPolicy =
-          HttpRetryPolicy
-            ( backoffPolicy (httpEnvSettingsBackoff settings)
-                <> limitAttempts (httpEnvSettingsAttemptsPerRequest settings)
-            ),
+          backoffPolicy (httpEnvSettingsBackoff settings)
+            <> limitAttempts (httpEnvSettingsAttemptsPerRequest settings),
         httpEnvCircuitBreaker = Just breaker,
         httpEnvFailureBudget = Just budget,
         httpEnvRequestLimiter = Nothing,

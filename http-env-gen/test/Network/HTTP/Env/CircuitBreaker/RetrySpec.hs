@@ -9,7 +9,7 @@ module Network.HTTP.Env.CircuitBreaker.RetrySpec (spec) where
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, throwIO, try)
 import Control.Monad.Logger.CallStack (LogLevel (LevelWarn), NoLoggingT, WriterLoggingT, fromLogStr, runNoLoggingT, runWriterLoggingT)
-import Control.Retry (RetryStatus, constantDelay, limitRetries, simulatePolicy)
+import Control.Retry (RetryPolicyM (..), RetryStatus, constantDelay, defaultRetryStatus, limitRetries, simulatePolicy)
 import Data.IORef
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.CircuitBreaker.Gen ()
@@ -43,6 +43,15 @@ spec = do
       takingTraffic (CircuitStateOpen 1) `shouldBe` False
     it "admits none while another caller's probe is in flight" $
       takingTraffic (CircuitStateHalfOpen 1) `shouldBe` False
+
+  describe "breakerPolicy" $ do
+    it "lets a retry go at once while the breaker is closed" $ do
+      breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings)
+      getRetryPolicyM (breakerPolicy breaker) defaultRetryStatus `shouldReturn` Just 0
+    it "stops retrying once the breaker opens" $ do
+      breaker <- runNoLoggingT (newCircuitBreaker "test" defaultCircuitBreakerSettings {circuitBreakerSettingsFailureThreshold = 1})
+      _ <- runNoLoggingT (guardCircuitBreaker breaker (const OutcomeCircuitShouldOpen) (pure (Left () :: Either () ())))
+      getRetryPolicyM (breakerPolicy breaker) defaultRetryStatus `shouldReturn` Nothing
 
   describe "retryingWithCircuitBreaker" $ do
     it "does not try again a fault that may not be sent again" $ do

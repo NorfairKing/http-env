@@ -1,10 +1,8 @@
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE RankNTypes #-}
 
 -- | The manager and the layers every outgoing HTTP call goes through.
 module Network.HTTP.Env.HttpClient
   ( HttpEnv (..),
-    HttpRetryPolicy (..),
     httpEnvResetTimeout,
     withRequestLimiter,
     httpCall,
@@ -25,6 +23,7 @@ import qualified Data.ByteString.Lazy as LB
 import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
 import Network.HTTP.Client (HttpException, Manager, Request, Response)
 import Network.HTTP.Env.CircuitBreaker
+import Network.HTTP.Env.CircuitBreaker.Retry (liftRetryPolicy)
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, FailureBudgetReport, peekFailureBudget)
 import Network.HTTP.Env.HttpClient.Retry (Repeatable (..), httpLbsWithRetry, responseAsHttpException)
 import Network.HTTP.Env.LogPolicy (LogPolicy)
@@ -32,14 +31,10 @@ import Network.HTTP.Env.Pacing (RequestLimiter, waitForRequest)
 import Network.HTTP.Env.RateLimit (RateLimitHeaders, httpExceptionRateLimitWait, responseRateLimitWait)
 import UnliftIO
 
--- | A retry policy usable in any 'MonadIO'.
--- A newtype because a bare @forall@ field would need @ImpredicativeTypes@.
-newtype HttpRetryPolicy = HttpRetryPolicy (forall m. (MonadIO m) => RetryPolicyM m)
-
 -- | The manager and the layers that every HTTP call goes through.
 data HttpEnv = HttpEnv
   { httpEnvManager :: !Manager,
-    httpEnvRetryPolicy :: !HttpRetryPolicy,
+    httpEnvRetryPolicy :: !(RetryPolicyM IO),
     httpEnvCircuitBreaker :: !(Maybe CircuitBreakerEnv),
     httpEnvFailureBudget :: !(Maybe FailureBudgetEnv),
     httpEnvRequestLimiter :: !(Maybe RequestLimiter),
@@ -78,7 +73,7 @@ httpCallWith ::
   m (Either (HttpEnvError HttpException) (Response LB.ByteString))
 httpCallWith repeatable env request = do
   forM_ (httpEnvRequestLimiter env) waitForRequest
-  let policy = case httpEnvRetryPolicy env of HttpRetryPolicy p -> p
+  let policy = liftRetryPolicy (httpEnvRetryPolicy env)
   result <- httpLbsWithRetry (httpEnvLogPolicy env) (httpEnvCircuitBreaker env) (httpEnvFailureBudget env) policy repeatable request (httpEnvManager env)
   now <- liftIO getCurrentTime
   pure $ case result of

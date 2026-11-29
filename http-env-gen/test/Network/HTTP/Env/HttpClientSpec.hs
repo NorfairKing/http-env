@@ -46,7 +46,7 @@ spec = do
       httpEnvResetTimeout
         HttpEnv
           { httpEnvManager = man,
-            httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+            httpEnvRetryPolicy = limitRetries 0,
             httpEnvCircuitBreaker = Just breaker,
             httpEnvFailureBudget = Nothing,
             httpEnvRequestLimiter = Nothing,
@@ -59,7 +59,7 @@ spec = do
       httpEnvResetTimeout
         HttpEnv
           { httpEnvManager = man,
-            httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+            httpEnvRetryPolicy = limitRetries 0,
             httpEnvCircuitBreaker = Nothing,
             httpEnvFailureBudget = Nothing,
             httpEnvRequestLimiter = Nothing,
@@ -96,7 +96,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 3),
+                httpEnvRetryPolicy = limitRetries 3,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -115,7 +115,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 3),
+                httpEnvRetryPolicy = limitRetries 3,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -139,7 +139,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -159,7 +159,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -179,7 +179,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -199,7 +199,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -223,7 +223,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Just breaker,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -247,7 +247,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Just limiter,
@@ -268,7 +268,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 2),
+                httpEnvRetryPolicy = limitRetries 2,
                 httpEnvCircuitBreaker = Just breaker,
                 httpEnvFailureBudget = Just budget,
                 httpEnvRequestLimiter = Nothing,
@@ -303,7 +303,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -319,7 +319,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 1),
+                httpEnvRetryPolicy = limitRetries 1,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -340,7 +340,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 1),
+                httpEnvRetryPolicy = limitRetries 1,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Just budget,
                 httpEnvRequestLimiter = Nothing,
@@ -375,7 +375,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Just breaker,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Nothing,
@@ -414,7 +414,7 @@ spec = do
         let env =
               HttpEnv
                 { httpEnvManager = man,
-                  httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 10),
+                  httpEnvRetryPolicy = limitRetries 10,
                   httpEnvCircuitBreaker = Just breaker,
                   httpEnvFailureBudget = Nothing,
                   httpEnvRequestLimiter = Nothing,
@@ -444,7 +444,7 @@ spec = do
       let env =
             HttpEnv
               { httpEnvManager = man,
-                httpEnvRetryPolicy = HttpRetryPolicy (limitRetries 0),
+                httpEnvRetryPolicy = limitRetries 0,
                 httpEnvCircuitBreaker = Nothing,
                 httpEnvFailureBudget = Nothing,
                 httpEnvRequestLimiter = Just limiter,

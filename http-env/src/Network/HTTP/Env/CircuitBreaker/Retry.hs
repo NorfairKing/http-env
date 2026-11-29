@@ -9,7 +9,9 @@ module Network.HTTP.Env.CircuitBreaker.Retry
     Attempts (..),
     defaultAttempts,
     limitAttempts,
+    breakerPolicy,
     takingTraffic,
+    liftRetryPolicy,
   )
 where
 
@@ -17,7 +19,7 @@ import Control.Arrow (left)
 import Control.Monad (forM_)
 import Control.Monad.IO.Class
 import Control.Monad.Logger.CallStack (MonadLogger, logWarn)
-import Control.Retry (RetryPolicyM, RetryStatus (..), limitRetries, retrying)
+import Control.Retry (RetryPolicyM (..), RetryStatus (..), limitRetries, retrying)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Validity
@@ -60,13 +62,21 @@ retryingWithCircuitBreaker mBreaker mBudget policy describeFault mayRepeat act =
                     ["failed:", fault]
                   ]
         pure res
-   in case mBreaker of
-        Nothing ->
-          left CircuitBreakerErrorUnderlying
-            <$> retrying policy (\_ res -> pure (saysFaulty (classify res) && mayRepeat res)) loggedAct
-        Just breaker ->
-          retrying policy (keepTrying breaker classify mayRepeat) $ \retryStatus ->
-            guardCircuitBreaker breaker classify (loggedAct retryStatus)
+      attempt :: RetryStatus -> m (Either (CircuitBreakerError e) a)
+      attempt retryStatus = case mBreaker of
+        Nothing -> left CircuitBreakerErrorUnderlying <$> loggedAct retryStatus
+        Just breaker -> guardCircuitBreaker breaker classify (loggedAct retryStatus)
+      retryable :: Either e a -> Bool
+      retryable res = saysFaulty (classify res) && mayRepeat res
+      again :: Either (CircuitBreakerError e) a -> Bool
+      again = \case
+        Left CircuitBreakerErrorOpen -> False
+        Left (CircuitBreakerErrorUnderlying e) -> retryable (Left e)
+        Right a -> retryable (Right a)
+   in retrying (maybe policy ((policy <>) . breakerPolicy) mBreaker) (\_ res -> pure (again res)) attempt
+-- Equivalent: a rejected attempt leaves the breaker not closed, so
+-- 'breakerPolicy' stops the retry whatever the predicate says.
+{-# ANN retryingWithCircuitBreaker ("DisableMutation: BoolLit" :: String) #-}
 
 -- | How many requests one call may make, including the first; at least 1.
 newtype Attempts = Attempts
@@ -96,27 +106,16 @@ limitAttempts :: (Monad m) => Attempts -> RetryPolicyM m
 -- Subtracted in 'Int' so that zero cannot wrap the 'Word' into a huge budget.
 limitAttempts (Attempts n) = limitRetries (wordToInt n - 1)
 
--- | Retry a faulty result only while the breaker still takes traffic.
+-- | Retry only while the breaker still takes traffic.
 -- Reading the breaker makes its threshold a budget shared between calls.
-keepTrying ::
-  forall m e a.
-  (MonadIO m) =>
-  CircuitBreakerEnv ->
-  (Either e a -> Outcome) ->
-  (Either e a -> Bool) ->
-  RetryStatus ->
-  Either (CircuitBreakerError e) a ->
-  m Bool
-keepTrying breaker classify mayRepeat _ =
-  let again :: Either e a -> m Bool
-      again res
-        | not (saysFaulty (classify res)) = pure False
-        | not (mayRepeat res) = pure False
-        | otherwise = takingTraffic <$> readCircuitBreakerState breaker
-   in \case
-        Left CircuitBreakerErrorOpen -> pure False
-        Left (CircuitBreakerErrorUnderlying e) -> again (Left e)
-        Right a -> again (Right a)
+breakerPolicy :: (MonadIO m) => CircuitBreakerEnv -> RetryPolicyM m
+breakerPolicy breaker = RetryPolicyM $ \_ -> do
+  circuitState <- readCircuitBreakerState breaker
+  pure $ if takingTraffic circuitState then Just 0 else Nothing
+
+-- | A policy in 'IO', usable in any 'MonadIO'.
+liftRetryPolicy :: (MonadIO m) => RetryPolicyM IO -> RetryPolicyM m
+liftRetryPolicy policy = RetryPolicyM (liftIO . getRetryPolicyM policy)
 
 -- | Whether a breaker in this state would admit another attempt.
 takingTraffic :: CircuitState -> Bool

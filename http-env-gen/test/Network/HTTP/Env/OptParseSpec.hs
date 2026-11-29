@@ -15,7 +15,7 @@ import Network.HTTP.Client (HttpException (..), HttpExceptionContent (..), defau
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.CircuitBreaker.Retry (Attempts (..))
 import Network.HTTP.Env.FailureBudget
-import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError (..), HttpEnvReport (..), HttpRetryPolicy (..), httpCall, peekHttpEnv)
+import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError (..), HttpEnvReport (..), httpCall, peekHttpEnv)
 import Network.HTTP.Env.LogPolicy (LogPolicy (..), defaultHeadersToLog, defaultLogPolicy)
 import Network.HTTP.Env.Numeric (wordToInt)
 import Network.HTTP.Env.OptParse
@@ -363,8 +363,7 @@ spec = do
               fastSettings {httpEnvSettingsAttemptsPerRequest = Attempts attempts}
               defaultLogPolicy
               man
-        let HttpRetryPolicy policy = httpEnvRetryPolicy env
-        delays <- simulatePolicy 64 policy
+        delays <- simulatePolicy 64 (httpEnvRetryPolicy env)
         let requests = 1 + length [() | (_, Just _) <- delays]
         requests `shouldBe` wordToInt attempts
 

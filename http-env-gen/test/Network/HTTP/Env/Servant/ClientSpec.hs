@@ -94,7 +94,7 @@ spec = do
         pure
           HttpEnv
             { httpEnvManager = man,
-              httpEnvRetryPolicy = HttpRetryPolicy (limitRetries retries),
+              httpEnvRetryPolicy = limitRetries retries,
               httpEnvCircuitBreaker = Just breaker,
               httpEnvFailureBudget = Just budget,
               httpEnvRequestLimiter = Nothing,

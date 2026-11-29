@@ -1,10 +1,8 @@
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE RankNTypes #-}
 
 -- | The servant analogue of 'Network.HTTP.Env.HttpClient'.
 module Network.HTTP.Env.Servant.Client
   ( ClientEnv (..),
-    ClientRetryPolicy (..),
     servantClientEnv,
     peekClientEnv,
     callClient,
@@ -23,8 +21,9 @@ import Control.Retry (RetryPolicyM)
 import Data.Foldable (toList)
 import Data.Time (NominalDiffTime, UTCTime, getCurrentTime)
 import Network.HTTP.Env.CircuitBreaker
+import Network.HTTP.Env.CircuitBreaker.Retry (liftRetryPolicy)
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, peekFailureBudget)
-import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError, HttpEnvReport (..), HttpRetryPolicy (..), httpEnvError)
+import Network.HTTP.Env.HttpClient (HttpEnv (..), HttpEnvError, HttpEnvReport (..), httpEnvError)
 import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy (LogPolicy)
 import Network.HTTP.Env.Pacing (RequestLimiter, waitForRequest)
@@ -37,13 +36,10 @@ import qualified Network.HTTP.Types as HTTP (statusCode)
 import qualified Servant.Client as Servant
 import qualified Servant.Client.Streaming as Streaming
 
--- | A retry policy usable in any 'MonadIO'.
-newtype ClientRetryPolicy = ClientRetryPolicy (forall m. (MonadIO m) => RetryPolicyM m)
-
 -- | Servant's 'Servant.ClientEnv' plus the layers every call goes through.
 data ClientEnv = ClientEnv
   { clientEnvBase :: !Servant.ClientEnv,
-    clientEnvRetryPolicy :: !ClientRetryPolicy,
+    clientEnvRetryPolicy :: !(RetryPolicyM IO),
     clientEnvCircuitBreaker :: !(Maybe CircuitBreakerEnv),
     clientEnvFailureBudget :: !(Maybe FailureBudgetEnv),
     clientEnvRequestLimiter :: !(Maybe RequestLimiter),
@@ -57,10 +53,10 @@ data ClientEnv = ClientEnv
 -- | A t'ClientEnv' for a base URL, sharing every layer of the given t'HttpEnv'.
 servantClientEnv :: HttpEnv -> Servant.BaseUrl -> (Servant.ClientError -> LogLevel) -> ClientEnv
 -- Matched positionally so that a new field fails to compile here.
-servantClientEnv (HttpEnv manager (HttpRetryPolicy policy) breaker budget limiter logPolicy rateLimitHeaders) baseUrl errorLogLevel =
+servantClientEnv (HttpEnv manager policy breaker budget limiter logPolicy rateLimitHeaders) baseUrl errorLogLevel =
   ClientEnv
     { clientEnvBase = Servant.mkClientEnv manager baseUrl,
-      clientEnvRetryPolicy = ClientRetryPolicy policy,
+      clientEnvRetryPolicy = policy,
       clientEnvCircuitBreaker = breaker,
       clientEnvFailureBudget = budget,
       clientEnvRequestLimiter = limiter,
@@ -88,7 +84,7 @@ callClientWith ::
   m (Either (HttpEnvError Servant.ClientError) a)
 callClientWith repeatable env func = do
   forM_ (clientEnvRequestLimiter env) waitForRequest
-  let ClientRetryPolicy policy = clientEnvRetryPolicy env
+  let policy = liftRetryPolicy (clientEnvRetryPolicy env)
   result <- runClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy repeatable func (clientEnvBase env)
   classifyCallError env result
 
@@ -109,7 +105,7 @@ callStreamingClientWith ::
   m (Either (HttpEnvError Servant.ClientError) a)
 callStreamingClientWith repeatable env func = do
   forM_ (clientEnvRequestLimiter env) waitForRequest
-  let ClientRetryPolicy policy = clientEnvRetryPolicy env
+  let policy = liftRetryPolicy (clientEnvRetryPolicy env)
   result <- runStreamingClientMWithRetries (clientEnvLogPolicy env) (clientEnvCircuitBreaker env) (clientEnvFailureBudget env) (clientEnvErrorLogLevel env) policy repeatable func (clientEnvBase env)
   classifyCallError env result
 
