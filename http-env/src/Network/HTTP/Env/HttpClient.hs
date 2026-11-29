@@ -57,7 +57,8 @@ httpEnvResetTimeout :: HttpEnv -> Maybe NominalDiffTime
 httpEnvResetTimeout = fmap circuitBreakerResetTimeout . httpEnvCircuitBreaker
 
 -- | Perform an HTTP request through the env's layers and read the whole body.
--- A request whose method is not idempotent is not sent again.
+-- A request whose method is not idempotent is sent again only if it never
+-- left.
 httpCall ::
   (MonadLogger m, MonadUnliftIO m) =>
   HttpEnv ->

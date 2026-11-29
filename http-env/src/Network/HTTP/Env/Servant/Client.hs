@@ -70,7 +70,8 @@ servantClientEnv (HttpEnv manager (HttpRetryPolicy policy) breaker budget limite
     }
 
 -- | Run a one-shot servant request through the env's layers.
--- A request whose method is not idempotent is not sent again.
+-- A request whose method is not idempotent is sent again only if it never
+-- left.
 callClient ::
   (MonadIO m, MonadLogger m) =>
   ClientEnv ->

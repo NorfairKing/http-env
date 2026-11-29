@@ -11,6 +11,7 @@ module Network.HTTP.Env.HttpClient.Retry
   ( httpLbsWithRetry,
     Repeatable (..),
     isIdempotentMethod,
+    requestNeverSent,
     responseAsHttpException,
     catchAsHttpException,
     catchConnectionException,
@@ -41,10 +42,20 @@ import UnliftIO
 
 -- | Whether a call may be sent again after a fault.
 data Repeatable
-  = -- | Only when its method is idempotent.
+  = -- | Only when its method is idempotent, or it was never sent.
     RepeatableIfIdempotent
   | -- | Whatever its method, such as when it carries an idempotency key.
     RepeatableAlways
+
+-- | A connection that never opened, so the request never left.
+requestNeverSent :: HttpException -> Bool
+requestNeverSent = \case
+  InvalidUrlException _ _ -> False
+  HttpExceptionRequest _ content -> case content of
+    ConnectionFailure _ -> True
+    ConnectionTimeout -> True
+    ProxyConnectException _ _ _ -> True
+    _ -> False
 
 -- | The methods RFC 9110 calls idempotent.
 isIdempotentMethod :: Method -> Bool
@@ -63,10 +74,14 @@ httpLbsWithRetry ::
   HTTP.Manager ->
   m (Either (CircuitBreakerError HttpException) (HTTP.Response LB.ByteString))
 httpLbsWithRetry logPolicy mBreaker mBudget policy repeatable request man =
-  let mayRepeat = case repeatable of
+  let mayRepeat :: Either HttpException (Response LB.ByteString) -> Bool
+      mayRepeat res = case repeatable of
         RepeatableAlways -> True
-        RepeatableIfIdempotent -> isIdempotentMethod (method request)
-   in retryingWithCircuitBreaker mBreaker mBudget policy (describeHttpFault logPolicy) (const mayRepeat) $ \_ ->
+        RepeatableIfIdempotent ->
+          isIdempotentMethod (method request) || case res of
+            Left exception -> requestNeverSent exception
+            Right _ -> False
+   in retryingWithCircuitBreaker mBreaker mBudget policy (describeHttpFault logPolicy) mayRepeat $ \_ ->
         catchAsHttpException logPolicy request (tryHttpOnce logPolicy request man)
 
 -- | Fold what an HTTP request can throw into a scrubbed 'HttpException'.

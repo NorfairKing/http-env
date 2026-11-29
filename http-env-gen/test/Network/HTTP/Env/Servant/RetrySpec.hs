@@ -21,7 +21,7 @@ import qualified Network.HTTP.Client as HTTP
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
 import Network.HTTP.Env.LogPolicy
-import Network.HTTP.Env.Servant.Retry (clientErrorMethod, clientMayRepeat, describeClientFault, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
+import Network.HTTP.Env.Servant.Retry (clientErrorMethod, clientErrorNeverSent, clientMayRepeat, describeClientFault, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
 import Network.HTTP.Types
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
@@ -300,6 +300,35 @@ spec = do
     it "does not repeat a success" $
       clientMayRepeat RepeatableIfIdempotent (Right () :: Either ClientError ())
         `shouldBe` False
+
+  describe "clientErrorNeverSent" $ do
+    it "says a request that could not connect never left" $ do
+      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
+      clientErrorNeverSent (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ConnectionTimeout)))
+        `shouldBe` True
+    it "says nothing of a request that may have arrived" $ do
+      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
+      clientErrorNeverSent (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ResponseTimeout)))
+        `shouldBe` False
+    it "says nothing of any other connection error" $
+      clientErrorNeverSent (ConnectionError (toException (userError "refused"))) `shouldBe` False
+    it "says nothing of a response" $
+      clientErrorNeverSent (failureResponseWith status503) `shouldBe` False
+    it "says nothing of an answer it could not read" $ do
+      let someResponse =
+            Response
+              { responseStatusCode = status200,
+                responseHeaders = mempty,
+                responseHttpVersion = http11,
+                responseBody = ""
+              }
+      map
+        clientErrorNeverSent
+        [ DecodeFailure "not json" someResponse,
+          UnsupportedContentType "text/plain" someResponse,
+          InvalidContentTypeHeader someResponse
+        ]
+        `shouldBe` [False, False, False]
 
   describe "clientErrorMethod" $ do
     it "reads the method of a response that failed" $

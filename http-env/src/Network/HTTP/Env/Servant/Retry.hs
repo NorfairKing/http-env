@@ -14,6 +14,7 @@ module Network.HTTP.Env.Servant.Retry
     describeClientFault,
     clientErrorMethod,
     clientMayRepeat,
+    clientErrorNeverSent,
 
     -- * Exported for testing
     scrubClientError,
@@ -120,8 +121,17 @@ clientMayRepeat :: Repeatable -> Either Oneshot.ClientError a -> Bool
 clientMayRepeat repeatable res = case repeatable of
   RepeatableAlways -> True
   RepeatableIfIdempotent -> case res of
-    Left err -> any isIdempotentMethod (clientErrorMethod err)
+    Left err -> any isIdempotentMethod (clientErrorMethod err) || clientErrorNeverSent err
     Right _ -> False
+
+-- | A connection that never opened, so the request never left.
+clientErrorNeverSent :: Oneshot.ClientError -> Bool
+clientErrorNeverSent = \case
+  Oneshot.ConnectionError e -> any requestNeverSent (fromException e)
+  Oneshot.FailureResponse _ _ -> False
+  Oneshot.DecodeFailure _ _ -> False
+  Oneshot.UnsupportedContentType _ _ -> False
+  Oneshot.InvalidContentTypeHeader _ -> False
 
 -- | The method of the request that failed, when the error says.
 clientErrorMethod :: Oneshot.ClientError -> Maybe Method

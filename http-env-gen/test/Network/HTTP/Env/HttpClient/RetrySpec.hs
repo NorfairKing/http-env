@@ -5,7 +5,7 @@ module Network.HTTP.Env.HttpClient.RetrySpec (spec) where
 
 import Control.Exception (ErrorCall (..), SomeException, throwIO, toException, try)
 import Control.Monad (void)
-import Control.Monad.Logger.CallStack (LogLevel (..), fromLogStr, runLoggingT)
+import Control.Monad.Logger.CallStack (LogLevel (..), fromLogStr, runLoggingT, runNoLoggingT)
 import Control.Retry (limitRetries)
 import qualified Data.ByteString.Lazy as LB
 import Data.Foldable (toList)
@@ -19,7 +19,7 @@ import Network.HTTP.Client
 import Network.HTTP.Client.Internal (Response (..), ResponseClose (..), throwHttp)
 import Network.HTTP.Env.HttpClient.Retry
 import Network.HTTP.Env.LogPolicy
-import Network.HTTP.Types (Status, http11, mkStatus, status200, status400, status404, status503)
+import Network.HTTP.Types (Status, http11, mkStatus, status200, status400, status404, status502, status503)
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
 import Test.Syd
@@ -179,6 +179,22 @@ spec = do
         Left (ErrorCall message) -> message `shouldBe` "a bug"
         Right _ -> expectationFailure "expected the error call to propagate"
 
+  describe "requestNeverSent" $ do
+    it "says a request that could not connect never left" $ do
+      request <- parseRequest "POST http://127.0.0.1:1/"
+      map
+        (requestNeverSent . HttpExceptionRequest request)
+        [ConnectionFailure (toException (userError "refused")), ConnectionTimeout, ProxyConnectException "proxy" 8080 status502]
+        `shouldBe` [True, True, True]
+    it "says nothing of a request that may have arrived" $ do
+      request <- parseRequest "POST http://127.0.0.1:1/"
+      map
+        (requestNeverSent . HttpExceptionRequest request)
+        [ResponseTimeout, ConnectionClosed, NoResponseDataReceived]
+        `shouldBe` [False, False, False]
+    it "says nothing of a URL that could not be read" $
+      requestNeverSent (InvalidUrlException "nope" "bad") `shouldBe` False
+
   describe "isIdempotentMethod" $ do
     it "calls the methods RFC 9110 calls idempotent idempotent" $
       map isIdempotentMethod ["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"]
@@ -201,6 +217,27 @@ spec = do
             _ <- runLoggingT (httpLbsWithRetry apiKeyPolicy Nothing Nothing policy RepeatableIfIdempotent request man) capture
             warnings <- toList <$> readIORef warningsRef
             pure (serverPort, warnings)
+
+    it "does not send a POST again after a fault it throws" $ do
+      man <- newManager defaultManagerSettings
+      served <- newIORef (0 :: Int)
+      let application _ respond = do
+            modifyIORef' served (+ 1)
+            respond (responseLBS status503 [] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        request <- parseUrlThrow (concat ["POST http://127.0.0.1:", show serverPort, "/"])
+        _ <- runNoLoggingT (httpLbsWithRetry apiKeyPolicy Nothing Nothing (limitRetries 3) RepeatableIfIdempotent request man)
+        readIORef served `shouldReturn` 1
+
+    it "sends a POST again when it could not connect" $ do
+      man <- newManager defaultManagerSettings
+      request <- parseRequest "POST http://127.0.0.1:1/"
+      warningsRef <- newIORef (0 :: Int)
+      let capture _ _ level _ = case level of
+            LevelWarn -> modifyIORef' warningsRef (+ 1)
+            _ -> pure ()
+      _ <- runLoggingT (httpLbsWithRetry apiKeyPolicy Nothing Nothing (limitRetries 3) RepeatableIfIdempotent request man) capture
+      readIORef warningsRef `shouldReturn` 4
 
     it "warns about a response that says no, with the query string scrubbed" $ do
       (servedPort, warnings) <- warningsWhile status404 (limitRetries 0)
