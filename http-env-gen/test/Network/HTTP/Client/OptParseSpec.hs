@@ -40,6 +40,8 @@ spec = do
     genValidSpec @RateLimitHeaders
     genValidSpec @HttpEnvSettings
     genValidSpec @HttpEnvOverrides
+    genValidSpec @CircuitBreakerOverrides
+    genValidSpec @FailureBudgetOverrides
 
   describe "HttpEnvOverrides" $ do
     let parseResultFromConf conf = runParserOn allCapabilities Nothing (httpEnvOverridesParser noHttpEnvOverrides) (parseArgs []) EnvMap.empty (Just (KeyMap.fromList conf))
@@ -58,20 +60,24 @@ spec = do
     it "reads every field from a configuration file" $
       parseFromConf
         [ ("attempts-per-request", JSON.Number 7),
-          ("backoff-base", JSON.String "2s"),
-          ("circuit-breaker-failure-threshold", JSON.Number 9),
-          ("circuit-breaker-reset-timeout", JSON.String "0.5s"),
-          ("failure-budget-failures", JSON.Number 3),
-          ("failure-budget-window", JSON.String "10m"),
+          ("backoff", JSON.object [("base", JSON.String "2s")]),
+          ("circuit-breaker", JSON.object [("failure-threshold", JSON.Number 9), ("reset-timeout", JSON.String "0.5s")]),
+          ("failure-budget", JSON.object [("failures", JSON.Number 3), ("window", JSON.String "10m")]),
           ("rate-limit-headers", JSON.String "x-ratelimit")
         ]
         `shouldReturn` HttpEnvOverrides
           { httpEnvOverridesAttemptsPerRequest = Just (Attempts 7),
             httpEnvOverridesBackoffBase = Just 2,
-            httpEnvOverridesFailureThreshold = Just 9,
-            httpEnvOverridesResetTimeout = Just 0.5,
-            httpEnvOverridesFailureBudgetFailures = Just 3,
-            httpEnvOverridesFailureBudgetWindow = Just 600,
+            httpEnvOverridesCircuitBreaker =
+              CircuitBreakerOverrides
+                { circuitBreakerOverridesFailureThreshold = Just 9,
+                  circuitBreakerOverridesResetTimeout = Just 0.5
+                },
+            httpEnvOverridesFailureBudget =
+              FailureBudgetOverrides
+                { failureBudgetOverridesFailures = Just 3,
+                  failureBudgetOverridesWindow = Just 600
+                },
             httpEnvOverridesRateLimitHeaders = Just (Just RateLimitHeadersXRateLimit)
           }
     let refuses :: KeyMap.Key -> JSON.Value -> String -> Spec
@@ -80,11 +86,11 @@ spec = do
             errors <- parseErrorsFromConf [(key, value)]
             errors `shouldSatisfy` isInfixOf reason
     refuses "attempts-per-request" (JSON.Number 0) "a call must be allowed at least one request"
-    refuses "backoff-base" (JSON.String "0s") "the backoff base must be positive"
-    refuses "circuit-breaker-failure-threshold" (JSON.Number 0) "the circuit-breaker failure threshold must be at least 1"
-    refuses "circuit-breaker-reset-timeout" (JSON.String "0s") "the circuit-breaker reset timeout must be positive"
-    refuses "failure-budget-failures" (JSON.Number 0) "the failure budget must allow at least one failure"
-    refuses "failure-budget-window" (JSON.String "0s") "the failure budget window must be positive"
+    refuses "backoff" (JSON.object [("base", JSON.String "0s")]) "the backoff base must be positive"
+    refuses "circuit-breaker" (JSON.object [("failure-threshold", JSON.Number 0)]) "the circuit-breaker failure threshold must be at least 1"
+    refuses "circuit-breaker" (JSON.object [("reset-timeout", JSON.String "0s")]) "the circuit-breaker reset timeout must be positive"
+    refuses "failure-budget" (JSON.object [("failures", JSON.Number 0)]) "the failure budget must allow at least one failure"
+    refuses "failure-budget" (JSON.object [("window", JSON.String "0s")]) "the failure budget window must be positive"
     refuses "rate-limit-headers" (JSON.String "github") "unknown rate-limit headers: \\\"github\\\""
     it "reads none as no rate-limit headers" $
       parseFromConf [("rate-limit-headers", JSON.String "none")]
@@ -92,13 +98,13 @@ spec = do
     it "accepts one for every count" $
       parseFromConf
         [ ("attempts-per-request", JSON.Number 1),
-          ("circuit-breaker-failure-threshold", JSON.Number 1),
-          ("failure-budget-failures", JSON.Number 1)
+          ("circuit-breaker", JSON.object [("failure-threshold", JSON.Number 1)]),
+          ("failure-budget", JSON.object [("failures", JSON.Number 1)])
         ]
         `shouldReturn` noHttpEnvOverrides
           { httpEnvOverridesAttemptsPerRequest = Just (Attempts 1),
-            httpEnvOverridesFailureThreshold = Just 1,
-            httpEnvOverridesFailureBudgetFailures = Just 1
+            httpEnvOverridesCircuitBreaker = (httpEnvOverridesCircuitBreaker noHttpEnvOverrides) {circuitBreakerOverridesFailureThreshold = Just 1},
+            httpEnvOverridesFailureBudget = (httpEnvOverridesFailureBudget noHttpEnvOverrides) {failureBudgetOverridesFailures = Just 1}
           }
     goldenParserReferenceDocumentationSpec (httpEnvOverridesParser noHttpEnvOverrides) "test_resources/http-settings.txt" "example"
 
@@ -112,10 +118,16 @@ spec = do
           HttpEnvOverrides
             { httpEnvOverridesAttemptsPerRequest = Just (Attempts 7),
               httpEnvOverridesBackoffBase = Just 2,
-              httpEnvOverridesFailureThreshold = Just 9,
-              httpEnvOverridesResetTimeout = Just 0.5,
-              httpEnvOverridesFailureBudgetFailures = Just 3,
-              httpEnvOverridesFailureBudgetWindow = Just 600,
+              httpEnvOverridesCircuitBreaker =
+                CircuitBreakerOverrides
+                  { circuitBreakerOverridesFailureThreshold = Just 9,
+                    circuitBreakerOverridesResetTimeout = Just 0.5
+                  },
+              httpEnvOverridesFailureBudget =
+                FailureBudgetOverrides
+                  { failureBudgetOverridesFailures = Just 3,
+                    failureBudgetOverridesWindow = Just 600
+                  },
               httpEnvOverridesRateLimitHeaders = Just (Just RateLimitHeadersRateLimitReset)
             }
           settings
@@ -191,10 +203,10 @@ spec = do
     it "defaults to the application's choice" $
       parseFromConf [] `shouldReturn` chosen
     it "takes what the operator sets over the application's choice, and leaves the rest unset" $
-      parseFromConf [("attempts-per-request", JSON.Number 3), ("failure-budget-failures", JSON.Number 9)]
+      parseFromConf [("attempts-per-request", JSON.Number 3), ("failure-budget", JSON.object [("failures", JSON.Number 9)])]
         `shouldReturn` chosen
           { httpEnvOverridesAttemptsPerRequest = Just (Attempts 3),
-            httpEnvOverridesFailureBudgetFailures = Just 9
+            httpEnvOverridesFailureBudget = (httpEnvOverridesFailureBudget chosen) {failureBudgetOverridesFailures = Just 9}
           }
     it "checks a value the operator sets over the application's choice" $ do
       errors <- parseErrorsFromConf [("attempts-per-request", JSON.Number 0)]
@@ -206,22 +218,28 @@ spec = do
         HttpEnvOverrides
           { httpEnvOverridesAttemptsPerRequest = Just (Attempts 1),
             httpEnvOverridesBackoffBase = Just 0.000000000001,
-            httpEnvOverridesFailureThreshold = Just 1,
-            httpEnvOverridesResetTimeout = Just 0.000000000001,
-            httpEnvOverridesFailureBudgetFailures = Just 1,
-            httpEnvOverridesFailureBudgetWindow = Just 0.000000000001,
+            httpEnvOverridesCircuitBreaker =
+              CircuitBreakerOverrides
+                { circuitBreakerOverridesFailureThreshold = Just 1,
+                  circuitBreakerOverridesResetTimeout = Just 0.000000000001
+                },
+            httpEnvOverridesFailureBudget =
+              FailureBudgetOverrides
+                { failureBudgetOverridesFailures = Just 1,
+                  failureBudgetOverridesWindow = Just 0.000000000001
+                },
             httpEnvOverridesRateLimitHeaders = Just Nothing
           }
     it "refuses a backoff base of zero" $
       shouldBeInvalid noHttpEnvOverrides {httpEnvOverridesBackoffBase = Just 0}
     it "refuses a failure threshold of zero" $
-      shouldBeInvalid noHttpEnvOverrides {httpEnvOverridesFailureThreshold = Just 0}
+      shouldBeInvalid (httpEnvOverridesCircuitBreaker noHttpEnvOverrides) {circuitBreakerOverridesFailureThreshold = Just 0}
     it "refuses a reset timeout of zero" $
-      shouldBeInvalid noHttpEnvOverrides {httpEnvOverridesResetTimeout = Just 0}
+      shouldBeInvalid (httpEnvOverridesCircuitBreaker noHttpEnvOverrides) {circuitBreakerOverridesResetTimeout = Just 0}
     it "refuses a failure budget of no failures" $
-      shouldBeInvalid noHttpEnvOverrides {httpEnvOverridesFailureBudgetFailures = Just 0}
+      shouldBeInvalid (httpEnvOverridesFailureBudget noHttpEnvOverrides) {failureBudgetOverridesFailures = Just 0}
     it "refuses a failure budget window of zero" $
-      shouldBeInvalid noHttpEnvOverrides {httpEnvOverridesFailureBudgetWindow = Just 0}
+      shouldBeInvalid (httpEnvOverridesFailureBudget noHttpEnvOverrides) {failureBudgetOverridesWindow = Just 0}
 
   describe "Validity Backoff" $ do
     it "accepts the smallest base that makes sense" $

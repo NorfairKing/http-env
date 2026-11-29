@@ -4,9 +4,8 @@ module Network.HTTP.Client.MetricsSpec (spec) where
 
 import Control.CircuitBreaker (CircuitReport (..))
 import Control.FailureBudget (FailureBudgetReport (..), FailureBudgetStatus (..))
-import Data.List (sort)
 import Network.HTTP.Client.Env (HttpEnvReport (..))
-import Network.HTTP.Client.Metrics (httpEnvReportValue, httpEnvSamples)
+import Network.HTTP.Client.Metrics (httpEnvReportValue, httpEnvSample)
 import qualified System.Metrics.Prometheus.Metric as Prometheus (MetricSample (..))
 import qualified System.Metrics.Prometheus.Metric.Gauge as Prometheus (GaugeSample (..))
 import qualified System.Metrics.Prometheus.MetricId as Labels
@@ -61,25 +60,13 @@ spec = do
         ]
         `shouldBe` [0.75, 0]
 
-  describe "httpEnvSamples" $ do
-    it "reports nothing for a service with no envs" $
-      map fst (httpEnvSamples "some_metric" []) `shouldBe` []
-
-    it "reports each env under the labels given beside it" $
-      sort
-        [ ( Prometheus.unName (Prometheus.name metricId),
+  describe "httpEnvSample" $
+    it "reports the value of a report under the name and labels given" $
+      case httpEnvSample "some_metric" (Labels.fromList [("dependency", "exhausted-one")]) (report (Just CircuitReportClosed) (Just exhausted)) of
+        (metricId, Prometheus.GaugeMetricSample (Prometheus.GaugeSample value)) ->
+          ( Prometheus.unName (Prometheus.name metricId),
             Labels.toList (Prometheus.labels metricId),
             value
           )
-        | (metricId, Prometheus.GaugeMetricSample (Prometheus.GaugeSample value)) <-
-            httpEnvSamples
-              "some_metric"
-              [ (Labels.fromList [("breaker", "closed-one")], report (Just CircuitReportClosed) (Just within)),
-                (Labels.fromList [("breaker", "exhausted-one")], report (Just CircuitReportClosed) (Just exhausted)),
-                (Labels.fromList [("breaker", "open-one")], report (Just CircuitReportRejecting) (Just within))
-              ]
-        ]
-        `shouldBe` [ ("some_metric", [("breaker", "closed-one")], 1),
-                     ("some_metric", [("breaker", "exhausted-one")], 0.75),
-                     ("some_metric", [("breaker", "open-one")], 0)
-                   ]
+            `shouldBe` ("some_metric", [("dependency", "exhausted-one")], 0.75)
+        _ -> expectationFailure "expected a gauge"

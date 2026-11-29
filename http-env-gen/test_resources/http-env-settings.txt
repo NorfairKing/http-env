@@ -19,7 +19,7 @@
   option: [37m--backoff-base[m [33mDURATION[m
   env: [37mBACKOFF_BASE[m [33mDURATION[m
   config:
-    [37mbackoff-base[m: # [32many of[m
+    [37mbackoff.base[m: # [32many of[m
       [ [33mnull[m
       , [33m<string>[m
       , [33m<integer>[m # [32m64 bit signed integer[m
@@ -30,7 +30,7 @@
   option: [37m--circuit-breaker-failure-threshold[m [33mCOUNT[m
   env: [37mCIRCUIT_BREAKER_FAILURE_THRESHOLD[m [33mCOUNT[m
   config:
-    [37mcircuit-breaker-failure-threshold[m: # [32mor null[m
+    [37mcircuit-breaker.failure-threshold[m: # [32mor null[m
       [33m<integer>[m # [32m64 bit unsigned integer[m
   default: [33m5[m
 
@@ -38,7 +38,7 @@
   option: [37m--circuit-breaker-reset-timeout[m [33mDURATION[m
   env: [37mCIRCUIT_BREAKER_RESET_TIMEOUT[m [33mDURATION[m
   config:
-    [37mcircuit-breaker-reset-timeout[m: # [32many of[m
+    [37mcircuit-breaker.reset-timeout[m: # [32many of[m
       [ [33mnull[m
       , [33m<string>[m
       , [33m<integer>[m # [32m64 bit signed integer[m
@@ -49,7 +49,7 @@
   option: [37m--failure-budget-failures[m [33mCOUNT[m
   env: [37mFAILURE_BUDGET_FAILURES[m [33mCOUNT[m
   config:
-    [37mfailure-budget-failures[m: # [32mor null[m
+    [37mfailure-budget.failures[m: # [32mor null[m
       [33m<integer>[m # [32m64 bit unsigned integer[m
   default: [33m5[m
 
@@ -57,7 +57,7 @@
   option: [37m--failure-budget-window[m [33mDURATION[m
   env: [37mFAILURE_BUDGET_WINDOW[m [33mDURATION[m
   config:
-    [37mfailure-budget-window[m: # [32many of[m
+    [37mfailure-budget.window[m: # [32many of[m
       [ [33mnull[m
       , [33m<string>[m
       , [33m<integer>[m # [32m64 bit signed integer[m
@@ -100,7 +100,7 @@
     [33m<integer>[m # [32m64 bit unsigned integer[m
   [34mBase delay of the backoff between attempts[m
   default: [33m1s[m
-  [37mbackoff-base[m:
+  [37mbackoff.base[m:
     # [32many of[m
     [ [33mnull[m
     , [33m<string>[m
@@ -108,12 +108,12 @@
     ]
   [34mConsecutive failed requests that open the circuit breaker[m
   default: [33m5[m
-  [37mcircuit-breaker-failure-threshold[m:
+  [37mcircuit-breaker.failure-threshold[m:
     # [32mor null[m
     [33m<integer>[m # [32m64 bit unsigned integer[m
   [34mHow long the circuit breaker stays open before a probe[m
   default: [33m30s[m
-  [37mcircuit-breaker-reset-timeout[m:
+  [37mcircuit-breaker.reset-timeout[m:
     # [32many of[m
     [ [33mnull[m
     , [33m<string>[m
@@ -121,12 +121,12 @@
     ]
   [34mFailed requests within the window that report a dependency as unwell[m
   default: [33m5[m
-  [37mfailure-budget-failures[m:
+  [37mfailure-budget.failures[m:
     # [32mor null[m
     [33m<integer>[m # [32m64 bit unsigned integer[m
   [34mHow long a failed request counts towards the failure budget[m
   default: [33m3600s[m
-  [37mfailure-budget-window[m:
+  [37mfailure-budget.window[m:
     # [32many of[m
     [ [33mnull[m
     , [33m<string>[m

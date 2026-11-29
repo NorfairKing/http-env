@@ -12,7 +12,7 @@ mkDerivation {
   src = ./.;
   libraryHaskellDepends = [
     base containers genvalidity genvalidity-containers genvalidity-time
-    http-env QuickCheck
+    http-env QuickCheck time
   ];
   testHaskellDepends = [
     aeson autodocodec base bytestring containers genvalidity-sydtest

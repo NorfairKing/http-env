@@ -3,7 +3,7 @@
 -- | How the calls to a service's dependencies are going, for Prometheus.
 module Network.HTTP.Client.Metrics
   ( httpEnvReportValue,
-    httpEnvSamples,
+    httpEnvSample,
   )
 where
 
@@ -36,11 +36,10 @@ httpEnvReportValue report =
       FailureBudgetStatusWithin -> 1
       FailureBudgetStatusExhausted -> 0.75
 
--- | One gauge per report, under the given name and its labels.
--- The label sets must be distinct, or two envs collapse into one series.
-httpEnvSamples :: Name -> [(Labels, HttpEnvReport)] -> [(MetricId, MetricSample)]
-httpEnvSamples metricName =
-  map $ \(reportLabels, report) ->
-    ( MetricId metricName reportLabels,
-      GaugeMetricSample (GaugeSample (httpEnvReportValue report))
-    )
+-- | A gauge of a report, as 'httpEnvReportValue', under the given name and labels.
+-- Give each env its own labels, or two envs collapse into one series.
+httpEnvSample :: Name -> Labels -> HttpEnvReport -> (MetricId, MetricSample)
+httpEnvSample metricName reportLabels report =
+  ( MetricId metricName reportLabels,
+    GaugeMetricSample (GaugeSample (httpEnvReportValue report))
+  )

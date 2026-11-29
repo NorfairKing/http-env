@@ -44,6 +44,30 @@
 -- >
 -- > gitHubSettings :: Settings -> HttpEnvSettings
 -- > gitHubSettings settings = resolveHttpEnvSettings (settingsHttp settings) (settingsGitHubHttp settings)
+--
+-- = Monitoring
+--
+-- Ask an env what its breaker and its failure budget say, whenever something
+-- needs to know; asking does not count as a call.
+-- For a notice shown to people, read the two apart:
+--
+-- > report <- peekHttpEnv env
+-- > let down = httpEnvReportCircuit report == Just CircuitReportRejecting
+-- > let unwell = fmap failureBudgetReportStatus (httpEnvReportFailureBudget report) == Just FailureBudgetStatusExhausted
+--
+-- For Prometheus, sample every env when it is scraped, each under labels of
+-- its own. 'httpEnvReportValue' reads 1 when all is well, 0.75 while the budget
+-- is exhausted, 0.5 while the breaker is probing and 0 while it rejects:
+--
+-- > import qualified Data.Map.Strict as Map
+-- > import qualified System.Metrics.Prometheus.MetricId as Labels
+-- > import System.Metrics.Prometheus.Registry (RegistrySample (..))
+-- >
+-- > sampleEnvs :: [(Text, HttpEnv)] -> IO RegistrySample
+-- > sampleEnvs envs = do
+-- >   samples <- for envs $ \(dependency, env) ->
+-- >     httpEnvSample "http_env_health" (Labels.fromList [("dependency", dependency)]) <$> peekHttpEnv env
+-- >   pure (RegistrySample (Map.fromList samples))
 module Network.HTTP.Env
   ( -- * Settings
     HttpEnvSettings (..),
@@ -53,6 +77,8 @@ module Network.HTTP.Env
     CircuitBreakerSettings (..),
     FailureBudgetSettings (..),
     HttpEnvOverrides (..),
+    CircuitBreakerOverrides (..),
+    FailureBudgetOverrides (..),
     noHttpEnvOverrides,
     httpEnvOverridesParser,
     resolveHttpEnvSettings,
@@ -86,7 +112,8 @@ module Network.HTTP.Env
     CircuitReport (..),
     FailureBudgetReport (..),
     FailureBudgetStatus (..),
-    httpEnvSamples,
+    httpEnvSample,
+    httpEnvReportValue,
   )
 where
 
@@ -96,9 +123,11 @@ import Control.FailureBudget (FailureBudgetReport (..), FailureBudgetSettings (.
 import Network.HTTP.Client.Env (HttpEnv, HttpEnvError (..), HttpEnvReport (..), httpCall, httpEnvErrorCircuitBreakerError, peekHttpEnv)
 import Network.HTTP.Client.LogPolicy (LogPolicy (..), defaultLogPolicy)
 import Network.HTTP.Client.Manager (tlsManagerSettingsWithMaxHeaderLength, withUserAgent)
-import Network.HTTP.Client.Metrics (httpEnvSamples)
+import Network.HTTP.Client.Metrics (httpEnvReportValue, httpEnvSample)
 import Network.HTTP.Client.OptParse
   ( Backoff (..),
+    CircuitBreakerOverrides (..),
+    FailureBudgetOverrides (..),
     HttpEnvOverrides (..),
     HttpEnvSettings (..),
     defaultHttpEnvSettings,

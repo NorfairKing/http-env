@@ -35,6 +35,7 @@ library:
   source-dirs: src
   dependencies:
   - QuickCheck
+  - time
   - containers
   - genvalidity
   - genvalidity-containers
