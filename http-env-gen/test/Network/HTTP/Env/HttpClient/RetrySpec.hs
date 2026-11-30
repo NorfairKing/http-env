@@ -229,6 +229,18 @@ spec = do
         _ <- runNoLoggingT (httpLbsWithRetry apiKeyPolicy Nothing Nothing (limitRetries 3) RepeatableIfIdempotent request man)
         readIORef served `shouldReturn` 1
 
+    it "sends a POST that carries an idempotency key again after a fault" $ do
+      man <- newManager defaultManagerSettings
+      served <- newIORef (0 :: Int)
+      let application _ respond = do
+            modifyIORef' served (+ 1)
+            respond (responseLBS status503 [] "")
+      Warp.testWithApplication (pure application) $ \serverPort -> do
+        request <- parseRequest (concat ["POST http://127.0.0.1:", show serverPort, "/"])
+        let keyed = request {requestHeaders = [("Idempotency-Key", "cbfhzlwqmvsxkdte")]}
+        _ <- runNoLoggingT (httpLbsWithRetry apiKeyPolicy Nothing Nothing (limitRetries 3) RepeatableIfIdempotent keyed man)
+        readIORef served `shouldReturn` 4
+
     it "sends a POST again when it could not connect" $ do
       man <- newManager defaultManagerSettings
       request <- parseRequest "POST http://127.0.0.1:1/"

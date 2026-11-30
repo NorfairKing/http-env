@@ -178,6 +178,11 @@ spec = do
       headerLogPolicy defaultLogPolicy {logPolicyHeadersToRedact = Set.singleton "Retry-After"} "Retry-After"
         `shouldBe` HeaderLogPolicyRedactValue
 
+  describe "headerLogPolicy" $
+    it "logs an idempotency key under a policy that logs nothing else" $
+      headerLogPolicy defaultLogPolicy {logPolicyHeadersToLog = Set.empty} "Idempotency-Key"
+        `shouldBe` HeaderLogPolicyLogValue
+
   describe "defaultParamsToLog" $
     it "names exactly the OAuth2 parameters that carry no credential" $
       defaultParamsToLog

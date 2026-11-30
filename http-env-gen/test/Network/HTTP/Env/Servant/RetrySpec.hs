@@ -334,6 +334,29 @@ spec = do
     it "repeats a failure of an idempotent method" $
       clientMayRepeat RepeatableIfIdempotent (Left (failureResponseWith status503) :: Either ClientError ())
         `shouldBe` True
+    it "repeats a failure of a request that carries an idempotency key" $
+      let keyed = case failureResponseWith status503 of
+            FailureResponse request response ->
+              FailureResponse
+                request
+                  { requestMethod = methodPost,
+                    requestHeaders = Seq.fromList [("Idempotency-Key", "cbfhzlwqmvsxkdte")]
+                  }
+                response
+            other -> other
+       in clientMayRepeat RepeatableIfIdempotent (Left keyed :: Either ClientError ())
+            `shouldBe` True
+    it "does not repeat a failure of a POST without a key" $
+      let unkeyed = case failureResponseWith status503 of
+            FailureResponse request response -> FailureResponse request {requestMethod = methodPost} response
+            other -> other
+       in clientMayRepeat RepeatableIfIdempotent (Left unkeyed :: Either ClientError ())
+            `shouldBe` False
+    it "repeats a request with an idempotency key that may have arrived" $ do
+      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
+      let keyed = request {HTTP.requestHeaders = [("Idempotency-Key", "cbfhzlwqmvsxkdte")]}
+      clientMayRepeat RepeatableIfIdempotent (Left (ConnectionError (toException (HTTP.HttpExceptionRequest keyed HTTP.ResponseTimeout))) :: Either ClientError ())
+        `shouldBe` True
     it "does not repeat a failure whose method it cannot tell" $
       clientMayRepeat RepeatableIfIdempotent (Left (ConnectionError (toException (userError "refused"))) :: Either ClientError ())
         `shouldBe` False
