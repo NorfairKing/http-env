@@ -1,0 +1,82 @@
+name: http-env-gen
+version: 0.0.0.0
+github: NorfairKing/http-env
+synopsis: Generators and tests for http-env
+description: ! 'GenValid instances for the types of http-env, and its test suite.
+
+
+  For more info, see <https://github.com/NorfairKing/http-env the readme>.'
+category: Testing
+author: Tom Sydney Kerckhove
+maintainer: syd@cs-syd.eu
+copyright: Copyright (c) 2026 Tom Sydney Kerckhove
+license: MIT
+license-file: LICENSE
+
+ghc-options:
+- -Wall
+- -Wincomplete-uni-patterns
+- -Wincomplete-record-updates
+- -Wpartial-fields
+- -Widentities
+- -Wredundant-constraints
+- -Wcpp-undef
+- -Wunused-packages
+
+extra-source-files:
+- LICENSE
+- CHANGELOG.md
+- test_resources/**/*
+
+dependencies:
+- base >= 4.20 && < 5
+
+library:
+  source-dirs: src
+  dependencies:
+  - QuickCheck
+  - time
+  - containers
+  - genvalidity
+  - genvalidity-containers
+  - genvalidity-time
+  - http-env
+
+tests:
+  http-env-test:
+    main: Main.hs
+    source-dirs: test
+    build-tools: sydtest-discover
+    ghc-options:
+    - -threaded
+    - -rtsopts
+    - '"-with-rtsopts=-N"'
+    dependencies:
+    - QuickCheck
+    - aeson
+    - autodocodec
+    - bytestring
+    - containers
+    - genvalidity-sydtest
+    - genvalidity-time
+    - http-client
+    - http-client-tls
+    - http-types
+    - monad-logger
+    - http-env
+    - http-env-gen
+    - opt-env-conf
+    - opt-env-conf-test
+    - prometheus
+    - retry
+    - servant
+    - servant-client
+    - servant-client-core
+    - streaming-commons
+    - sydtest
+    - text
+    - time
+    - token-limiter-concurrent
+    - unliftio
+    - wai
+    - warp

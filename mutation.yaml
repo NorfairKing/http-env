@@ -1,0 +1,26 @@
+debug: true
+
+operators:
+  ConstConstructor:
+    skip-calls-to:
+      - minBound
+  ConstEmptyList:
+    skip-strings: true
+  SwitchFunctionArguments:
+    skip-calls-to:
+      - union
+      # min a b == min b a: symmetric, so swapping the arguments is an
+      # equivalent mutant.
+      - min
+      # max a b == max b a, for the same reason as min.
+      - max
+
+# Calls whose head identifier is on this list are not mutated, nor are their
+# arguments. Log lines: what a line says is not behaviour a caller can see,
+# and the decision that leads to it is tested on its own.
+ignore:
+  - logDebug
+  - logInfo
+  - logWarn
+  - logError
+  - logOther
