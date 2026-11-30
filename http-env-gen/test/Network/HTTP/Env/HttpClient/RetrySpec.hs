@@ -179,29 +179,62 @@ spec = do
         Left (ErrorCall message) -> message `shouldBe` "a bug"
         Right _ -> expectationFailure "expected the error call to propagate"
 
-  describe "requestNeverSent" $ do
+  describe "exceptionRepeatSafety" $ do
     it "says a request that could not connect never left" $ do
       request <- parseRequest "POST http://127.0.0.1:1/"
       map
-        (requestNeverSent . HttpExceptionRequest request)
+        (exceptionRepeatSafety . HttpExceptionRequest request)
         [ConnectionFailure (toException (userError "refused")), ConnectionTimeout, ProxyConnectException "proxy" 8080 status502]
-        `shouldBe` [True, True, True]
+        `shouldBe` [RepeatSafetySafe, RepeatSafetySafe, RepeatSafetySafe]
     it "says nothing of a request that may have arrived" $ do
       request <- parseRequest "POST http://127.0.0.1:1/"
       map
-        (requestNeverSent . HttpExceptionRequest request)
+        (exceptionRepeatSafety . HttpExceptionRequest request)
         [ResponseTimeout, ConnectionClosed, NoResponseDataReceived]
-        `shouldBe` [False, False, False]
+        `shouldBe` [RepeatSafetyUnsafe, RepeatSafetyUnsafe, RepeatSafetyUnsafe]
     it "says nothing of a URL that could not be read" $
-      requestNeverSent (InvalidUrlException "nope" "bad") `shouldBe` False
+      exceptionRepeatSafety (InvalidUrlException "nope" "bad") `shouldBe` RepeatSafetyUnsafe
 
-  describe "isIdempotentMethod" $ do
+  describe "methodRepeatSafety" $ do
     it "calls the methods RFC 9110 calls idempotent idempotent" $
-      map isIdempotentMethod ["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"]
-        `shouldBe` replicate 6 True
+      map methodRepeatSafety ["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"]
+        `shouldBe` replicate 6 RepeatSafetySafe
     it "calls the others not idempotent" $
-      map isIdempotentMethod ["POST", "PATCH", "CONNECT"]
-        `shouldBe` replicate 3 False
+      map methodRepeatSafety ["POST", "PATCH", "CONNECT"]
+        `shouldBe` replicate 3 RepeatSafetyUnsafe
+
+  describe "headersRepeatSafety" $ do
+    it "may repeat a request that carries an idempotency key" $
+      headersRepeatSafety [("Content-Type", "text/plain"), ("Idempotency-Key", "cbfhzlwqmvsxkdte")]
+        `shouldBe` RepeatSafetySafe
+    it "must not repeat a request without one" $
+      headersRepeatSafety [("Content-Type", "text/plain")] `shouldBe` RepeatSafetyUnsafe
+
+  describe "requestRepeatSafety" $ do
+    it "may repeat an idempotent method or a request with an idempotency key" $
+      [requestRepeatSafety "PUT" [], requestRepeatSafety "POST" [("Idempotency-Key", "cbfhzlwqmvsxkdte")]]
+        `shouldBe` [RepeatSafetySafe, RepeatSafetySafe]
+    it "must not repeat a POST without a key" $
+      requestRepeatSafety "POST" [] `shouldBe` RepeatSafetyUnsafe
+
+  describe "httpRepeatSafety" $ do
+    it "may repeat anything when the call says it may" $ do
+      request <- parseRequest "POST http://127.0.0.1:1/"
+      map (httpRepeatSafety RepeatableAlways request) [Left (InvalidUrlException "nope" "bad"), Right ()]
+        `shouldBe` [RepeatSafetySafe, RepeatSafetySafe]
+    it "may repeat a POST that never left" $ do
+      request <- parseRequest "POST http://127.0.0.1:1/"
+      httpRepeatSafety RepeatableIfIdempotent request (Left (HttpExceptionRequest request ConnectionTimeout) :: Either HttpException ())
+        `shouldBe` RepeatSafetySafe
+    it "must not repeat a POST that may have arrived" $ do
+      request <- parseRequest "POST http://127.0.0.1:1/"
+      map (httpRepeatSafety RepeatableIfIdempotent request) [Left (HttpExceptionRequest request ResponseTimeout), Right ()]
+        `shouldBe` [RepeatSafetyUnsafe, RepeatSafetyUnsafe]
+    it "may repeat a request with an idempotency key that may have arrived" $ do
+      request <- parseRequest "POST http://127.0.0.1:1/"
+      let keyed = request {requestHeaders = [("Idempotency-Key", "cbfhzlwqmvsxkdte")]}
+      httpRepeatSafety RepeatableIfIdempotent keyed (Left (HttpExceptionRequest keyed ResponseTimeout) :: Either HttpException ())
+        `shouldBe` RepeatSafetySafe
 
   describe "httpLbsWithRetry" $ do
     let serving status = pure $ \_ respond -> respond (responseLBS status [] "body")

@@ -10,8 +10,12 @@
 module Network.HTTP.Env.HttpClient.Retry
   ( httpLbsWithRetry,
     Repeatable (..),
-    isIdempotentMethod,
-    requestNeverSent,
+    RepeatSafety (..),
+    httpRepeatSafety,
+    requestRepeatSafety,
+    exceptionRepeatSafety,
+    methodRepeatSafety,
+    headersRepeatSafety,
     responseAsHttpException,
     catchAsHttpException,
     catchConnectionException,
@@ -33,34 +37,60 @@ import qualified Data.Text as Text
 import Network.HTTP.Client as HTTP
 import Network.HTTP.Client.Internal as HTTP
 import Network.HTTP.Env.CircuitBreaker
-import Network.HTTP.Env.CircuitBreaker.Retry (retryingWithCircuitBreaker)
+import Network.HTTP.Env.CircuitBreaker.Retry (RepeatSafety (..), anyRepeatSafe, retryingWithCircuitBreaker)
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv)
-import Network.HTTP.Env.LogPolicy (LogPolicy, renderHttpExceptionForLogging, renderResponseForLogging, scrubHttpException, scrubUriForLogging)
+import Network.HTTP.Env.LogPolicy (LogPolicy, hIdempotencyKey, renderHttpExceptionForLogging, renderResponseForLogging, scrubHttpException, scrubUriForLogging)
 import Network.HTTP.Types as HTTP
 import Network.URI (URI)
 import UnliftIO
 
 -- | Whether a call may be sent again after a fault.
 data Repeatable
-  = -- | Only when its method is idempotent, or it was never sent.
+  = -- | Only when its method is idempotent, it carries an idempotency key, or
+    -- it was never sent.
     RepeatableIfIdempotent
-  | -- | Whatever its method, such as when it carries an idempotency key.
+  | -- | Whatever its method, such as when the server deduplicates it.
     RepeatableAlways
 
--- | A connection that never opened, so the request never left.
-requestNeverSent :: HttpException -> Bool
-requestNeverSent = \case
-  InvalidUrlException _ _ -> False
-  HttpExceptionRequest _ content -> case content of
-    ConnectionFailure _ -> True
-    ConnectionTimeout -> True
-    ProxyConnectException _ _ _ -> True
-    _ -> False
+-- | Whether a call may be sent again after this result.
+httpRepeatSafety :: Repeatable -> Request -> Either HttpException a -> RepeatSafety
+httpRepeatSafety repeatable request res = case repeatable of
+  RepeatableAlways -> RepeatSafetySafe
+  RepeatableIfIdempotent ->
+    anyRepeatSafe
+      [ requestRepeatSafety (method request) (requestHeaders request),
+        case res of
+          Left exception -> exceptionRepeatSafety exception
+          Right _ -> RepeatSafetyUnsafe
+      ]
 
--- | The methods RFC 9110 calls idempotent.
-isIdempotentMethod :: Method -> Bool
-isIdempotentMethod m =
-  m `elem` [methodGet, methodHead, methodOptions, methodTrace, methodPut, methodDelete]
+-- | 'RepeatSafetySafe' for a request with an idempotent method or an idempotency key.
+requestRepeatSafety :: Method -> [Header] -> RepeatSafety
+requestRepeatSafety requestMethod headers =
+  anyRepeatSafe [methodRepeatSafety requestMethod, headersRepeatSafety headers]
+
+-- | 'RepeatSafetySafe' for a connection that never opened, so the request never left.
+exceptionRepeatSafety :: HttpException -> RepeatSafety
+exceptionRepeatSafety = \case
+  InvalidUrlException _ _ -> RepeatSafetyUnsafe
+  HttpExceptionRequest _ content -> case content of
+    ConnectionFailure _ -> RepeatSafetySafe
+    ConnectionTimeout -> RepeatSafetySafe
+    ProxyConnectException _ _ _ -> RepeatSafetySafe
+    _ -> RepeatSafetyUnsafe
+
+-- | 'RepeatSafetySafe' for the methods RFC 9110 calls idempotent.
+methodRepeatSafety :: Method -> RepeatSafety
+methodRepeatSafety m =
+  if m `elem` [methodGet, methodHead, methodOptions, methodTrace, methodPut, methodDelete]
+    then RepeatSafetySafe
+    else RepeatSafetyUnsafe
+
+-- | 'RepeatSafetySafe' for headers with an 'hIdempotencyKey', which asks the server
+-- to answer a resend as it answered the first.
+headersRepeatSafety :: [Header] -> RepeatSafety
+headersRepeatSafety headers =
+  if any ((== hIdempotencyKey) . fst) headers then RepeatSafetySafe else RepeatSafetyUnsafe
 
 -- | Perform an HTTP request, running each attempt through the breaker.
 httpLbsWithRetry ::
@@ -74,15 +104,8 @@ httpLbsWithRetry ::
   HTTP.Manager ->
   m (Either (CircuitBreakerError HttpException) (HTTP.Response LB.ByteString))
 httpLbsWithRetry logPolicy mBreaker mBudget policy repeatable request man =
-  let mayRepeat :: Either HttpException (Response LB.ByteString) -> Bool
-      mayRepeat res = case repeatable of
-        RepeatableAlways -> True
-        RepeatableIfIdempotent ->
-          isIdempotentMethod (method request) || case res of
-            Left exception -> requestNeverSent exception
-            Right _ -> False
-   in retryingWithCircuitBreaker mBreaker mBudget policy (describeHttpFault logPolicy) mayRepeat $ \_ ->
-        catchAsHttpException logPolicy request (tryHttpOnce logPolicy request man)
+  retryingWithCircuitBreaker mBreaker mBudget policy (describeHttpFault logPolicy) (httpRepeatSafety repeatable request) $ \_ ->
+    catchAsHttpException logPolicy request (tryHttpOnce logPolicy request man)
 
 -- | Fold what an HTTP request can throw into a scrubbed 'HttpException'.
 -- An 'Control.Exception.ErrorCall' propagates: it is a bug, not evidence that the server is down.

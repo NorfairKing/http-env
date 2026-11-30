@@ -12,7 +12,8 @@ circuit breaker, failure budget, rate limiting and log policy.
   fault, and decides what is retried and counted.
 * Retries with a capped full-jitter backoff, using the retry package, that stop
   once the breaker opens. A request is sent again only when that is safe: its
-  method is idempotent, it never left, or the call says so.
+  method is idempotent, it carries an `Idempotency-Key`, it never left, or the
+  call says so.
 * A circuit breaker that opens after consecutive failed requests, fails fast
   for a cooldown, and lets a single probe through.
 * A failure budget that reports a dependency as unwell once enough requests

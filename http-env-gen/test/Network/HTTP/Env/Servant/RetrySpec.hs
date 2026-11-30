@@ -20,9 +20,9 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
 import qualified Network.HTTP.Client as HTTP
 import Network.HTTP.Env.CircuitBreaker
-import Network.HTTP.Env.HttpClient.Retry (Repeatable (..))
+import Network.HTTP.Env.HttpClient.Retry (RepeatSafety (..), Repeatable (..))
 import Network.HTTP.Env.LogPolicy
-import Network.HTTP.Env.Servant.Retry (clientErrorMethod, clientErrorNeverSent, clientMayRepeat, describeClientFault, renderClientErrorForLogging, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
+import Network.HTTP.Env.Servant.Retry (clientErrorRepeatSafety, clientRepeatSafety, describeClientFault, renderClientErrorForLogging, runClientMWithRetries, runStreamingClientMWithRetries, scrubClientError, shouldRetryClientError)
 import Network.HTTP.Types
 import Network.Wai (responseLBS)
 import qualified Network.Wai.Handler.Warp as Warp
@@ -327,14 +327,10 @@ spec = do
     it "does not describe a success" $
       describeClientFault apiKeyPolicy (Right () :: Either ClientError ()) `shouldBe` Nothing
 
-  describe "clientMayRepeat" $ do
-    it "repeats anything when the call says it may" $
-      map (clientMayRepeat RepeatableAlways) [Left (ConnectionError (toException (userError "refused"))), Right ()]
-        `shouldBe` [True, True]
-    it "repeats a failure of an idempotent method" $
-      clientMayRepeat RepeatableIfIdempotent (Left (failureResponseWith status503) :: Either ClientError ())
-        `shouldBe` True
-    it "repeats a failure of a request that carries an idempotency key" $
+  describe "clientErrorRepeatSafety" $ do
+    it "may repeat a failure of an idempotent method" $
+      clientErrorRepeatSafety (failureResponseWith status503) `shouldBe` RepeatSafetySafe
+    it "may repeat a failure of a request that carries an idempotency key" $
       let keyed = case failureResponseWith status503 of
             FailureResponse request response ->
               FailureResponse
@@ -344,40 +340,37 @@ spec = do
                   }
                 response
             other -> other
-       in clientMayRepeat RepeatableIfIdempotent (Left keyed :: Either ClientError ())
-            `shouldBe` True
-    it "does not repeat a failure of a POST without a key" $
+       in clientErrorRepeatSafety keyed `shouldBe` RepeatSafetySafe
+    it "must not repeat a failure of a POST without a key" $
       let unkeyed = case failureResponseWith status503 of
             FailureResponse request response -> FailureResponse request {requestMethod = methodPost} response
             other -> other
-       in clientMayRepeat RepeatableIfIdempotent (Left unkeyed :: Either ClientError ())
-            `shouldBe` False
-    it "repeats a request with an idempotency key that may have arrived" $ do
+       in clientErrorRepeatSafety unkeyed `shouldBe` RepeatSafetyUnsafe
+    it "may repeat a POST that could not connect, so never left" $ do
+      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
+      clientErrorRepeatSafety (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ConnectionTimeout)))
+        `shouldBe` RepeatSafetySafe
+    it "must not repeat a POST that may have arrived" $ do
+      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
+      clientErrorRepeatSafety (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ResponseTimeout)))
+        `shouldBe` RepeatSafetyUnsafe
+    it "may repeat a request with an idempotency key that may have arrived" $ do
       request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
       let keyed = request {HTTP.requestHeaders = [("Idempotency-Key", "cbfhzlwqmvsxkdte")]}
-      clientMayRepeat RepeatableIfIdempotent (Left (ConnectionError (toException (HTTP.HttpExceptionRequest keyed HTTP.ResponseTimeout))) :: Either ClientError ())
-        `shouldBe` True
-    it "does not repeat a failure whose method it cannot tell" $
-      clientMayRepeat RepeatableIfIdempotent (Left (ConnectionError (toException (userError "refused"))) :: Either ClientError ())
-        `shouldBe` False
-    it "does not repeat a success" $
-      clientMayRepeat RepeatableIfIdempotent (Right () :: Either ClientError ())
-        `shouldBe` False
-
-  describe "clientErrorNeverSent" $ do
-    it "says a request that could not connect never left" $ do
-      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
-      clientErrorNeverSent (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ConnectionTimeout)))
-        `shouldBe` True
-    it "says nothing of a request that may have arrived" $ do
-      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
-      clientErrorNeverSent (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ResponseTimeout)))
-        `shouldBe` False
-    it "says nothing of any other connection error" $
-      clientErrorNeverSent (ConnectionError (toException (userError "refused"))) `shouldBe` False
-    it "says nothing of a response" $
-      clientErrorNeverSent (failureResponseWith status503) `shouldBe` False
-    it "says nothing of an answer it could not read" $ do
+      clientErrorRepeatSafety (ConnectionError (toException (HTTP.HttpExceptionRequest keyed HTTP.ResponseTimeout)))
+        `shouldBe` RepeatSafetySafe
+    it "may repeat a GET that may have arrived" $ do
+      request <- HTTP.parseRequest "GET http://127.0.0.1:1/"
+      clientErrorRepeatSafety (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ResponseTimeout)))
+        `shouldBe` RepeatSafetySafe
+    it "must not repeat a URL that could not be read, or any other connection error" $
+      map
+        clientErrorRepeatSafety
+        [ ConnectionError (toException (HTTP.InvalidUrlException "nope" "bad")),
+          ConnectionError (toException (userError "refused"))
+        ]
+        `shouldBe` [RepeatSafetyUnsafe, RepeatSafetyUnsafe]
+    it "must not repeat an answer it could not read, whose request it cannot tell" $ do
       let someResponse =
             Response
               { responseStatusCode = status200,
@@ -386,25 +379,23 @@ spec = do
                 responseBody = ""
               }
       map
-        clientErrorNeverSent
+        clientErrorRepeatSafety
         [ DecodeFailure "not json" someResponse,
           UnsupportedContentType "text/plain" someResponse,
           InvalidContentTypeHeader someResponse
         ]
-        `shouldBe` [False, False, False]
+        `shouldBe` [RepeatSafetyUnsafe, RepeatSafetyUnsafe, RepeatSafetyUnsafe]
 
-  describe "clientErrorMethod" $ do
-    it "reads the method of a response that failed" $
-      clientErrorMethod (failureResponseWith status503) `shouldBe` Just methodHead
-    it "reads the method of a request that could not connect" $ do
-      request <- HTTP.parseRequest "POST http://127.0.0.1:1/"
-      clientErrorMethod (ConnectionError (toException (HTTP.HttpExceptionRequest request HTTP.ConnectionTimeout)))
-        `shouldBe` Just methodPost
-    it "reads no method from a URL that could not be read" $
-      clientErrorMethod (ConnectionError (toException (HTTP.InvalidUrlException "nope" "bad")))
-        `shouldBe` Nothing
-    it "reads no method from any other connection error" $
-      clientErrorMethod (ConnectionError (toException (userError "refused"))) `shouldBe` Nothing
+  describe "clientRepeatSafety" $ do
+    it "may repeat anything when the call says it may" $
+      map (clientRepeatSafety RepeatableAlways) [Left (ConnectionError (toException (userError "refused"))), Right ()]
+        `shouldBe` [RepeatSafetySafe, RepeatSafetySafe]
+    it "asks the error otherwise" $
+      clientRepeatSafety RepeatableIfIdempotent (Left (failureResponseWith status503) :: Either ClientError ())
+        `shouldBe` RepeatSafetySafe
+    it "must not repeat a success" $
+      clientRepeatSafety RepeatableIfIdempotent (Right () :: Either ClientError ())
+        `shouldBe` RepeatSafetyUnsafe
 
   describe "shouldRetryClientError" $ do
     let someResponse =

@@ -36,6 +36,12 @@ spec = do
   let shortReset = 0.05
   let pastShortReset = threadDelay 250_000
 
+  describe "anyRepeatSafe" $ do
+    it "may repeat when one of them says so" $
+      anyRepeatSafe [RepeatSafetyUnsafe, RepeatSafetySafe] `shouldBe` RepeatSafetySafe
+    it "must not repeat when none of them says so" $
+      map anyRepeatSafe [[], [RepeatSafetyUnsafe, RepeatSafetyUnsafe]] `shouldBe` [RepeatSafetyUnsafe, RepeatSafetyUnsafe]
+
   describe "takingTraffic" $ do
     it "admits another attempt while the breaker is closed" $
       takingTraffic (CircuitStateClosed 2) `shouldBe` True
@@ -64,7 +70,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
-            (const False)
+            (const RepeatSafetyUnsafe)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 1
@@ -77,7 +83,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
-            (const False)
+            (const RepeatSafetyUnsafe)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 1
@@ -100,7 +106,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 3
@@ -112,7 +118,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       rejected `shouldBe` Left CircuitBreakerErrorOpen
       readIORef attempts `shouldReturn` 3
@@ -136,7 +142,7 @@ spec = do
             Nothing
             (limitRetries 0)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       readIORef attempts `shouldReturn` 1
 
@@ -150,7 +156,7 @@ spec = do
               Nothing
               (constantDelay 1_000_000 <> limitRetries 30)
               describeFault
-              (const True)
+              (const RepeatSafetySafe)
               (countingFailure attempts)
       rejected `shouldBe` Just (Left CircuitBreakerErrorOpen)
       readIORef attempts `shouldReturn` 1
@@ -164,7 +170,7 @@ spec = do
             Nothing
             (limitRetries 3)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 4
@@ -184,7 +190,7 @@ spec = do
             (Just budget)
             (limitRetries 2)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       peekFailureBudget budget
         `shouldReturn` FailureBudgetReport
@@ -201,7 +207,7 @@ spec = do
             (Just budget)
             (limitRetries 2)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (\_ -> pure (Right () :: Either () ()))
       peekFailureBudget budget
         `shouldReturn` FailureBudgetReport
@@ -222,7 +228,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             succeeding
       r `shouldBe` Right ()
       readIORef attempts `shouldReturn` 1
@@ -246,7 +252,7 @@ spec = do
             Nothing
             (limitRetries 10)
             (const Nothing)
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 1
@@ -270,7 +276,7 @@ spec = do
             pure (if soFar < 2 then Left () else Right ())
       (r, logs) <-
         runWriterLoggingT
-          (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault (const True) failTwiceThenSucceed)
+          (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault (const RepeatSafetySafe) failTwiceThenSucceed)
       r `shouldBe` Right ()
       [(level, fromLogStr msg) | (_, _, level, msg) <- logs]
         `shouldBe` [ (LevelWarn, "Request attempt 1 to \"test\" failed: failed"),
@@ -300,7 +306,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             failTwiceThenSucceed
       r `shouldBe` Right ()
       readIORef attempts `shouldReturn` 3
@@ -325,7 +331,7 @@ spec = do
             Nothing
             (limitRetries 0)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       readIORef attempts `shouldReturn` 1
 
@@ -337,7 +343,7 @@ spec = do
             Nothing
             (limitRetries 10)
             describeFault
-            (const True)
+            (const RepeatSafetySafe)
             (countingFailure attempts)
       r `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 2
@@ -359,14 +365,14 @@ spec = do
             modifyIORef' attempts (+ 1)
             throwIO (userError "boom")
       thrown <-
-        try (runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault (const True) throwing))
+        try (runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 10) describeFault (const RepeatSafetySafe) throwing))
       case thrown of
         Left (_ :: IOException) -> pure ()
         Right r -> expectationFailure (unwords ["expected the exception to be rethrown, got", show r])
       readIORef attempts `shouldReturn` 1
 
       next <-
-        runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 0) describeFault (const True) (countingFailure attempts))
+        runNoLoggingT (retryingWithCircuitBreaker (Just breaker) Nothing (limitRetries 0) describeFault (const RepeatSafetySafe) (countingFailure attempts))
       next `shouldBe` Left (CircuitBreakerErrorUnderlying ())
       readIORef attempts `shouldReturn` 2
 

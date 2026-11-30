@@ -6,6 +6,8 @@
 -- | Retries with the circuit breaker inside the loop, so it counts requests.
 module Network.HTTP.Env.CircuitBreaker.Retry
   ( retryingWithCircuitBreaker,
+    RepeatSafety (..),
+    anyRepeatSafe,
     Attempts (..),
     defaultAttempts,
     limitAttempts,
@@ -28,6 +30,16 @@ import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv, recordFailureNow)
 import Network.HTTP.Env.Numeric (wordToIntSaturating)
 
+-- | Whether sending a request again risks doing its work twice.
+data RepeatSafety
+  = RepeatSafetySafe
+  | RepeatSafetyUnsafe
+  deriving (Show, Eq)
+
+-- | 'RepeatSafetySafe' when any of these says so.
+anyRepeatSafe :: [RepeatSafety] -> RepeatSafety
+anyRepeatSafe safeties = if RepeatSafetySafe `elem` safeties then RepeatSafetySafe else RepeatSafetyUnsafe
+
 -- | Retry faulty results that may be sent again, running each attempt through
 -- the breaker.
 -- Fault descriptions are logged as they are, so they must already be scrubbed.
@@ -38,7 +50,7 @@ retryingWithCircuitBreaker ::
   Maybe FailureBudgetEnv ->
   RetryPolicyM m ->
   (Either e a -> Maybe String) ->
-  (Either e a -> Bool) ->
+  (Either e a -> RepeatSafety) ->
   (RetryStatus -> m (Either e a)) ->
   m (Either (CircuitBreakerError e) a)
 retryingWithCircuitBreaker mBreaker mBudget policy describeFault mayRepeat act =
@@ -67,7 +79,10 @@ retryingWithCircuitBreaker mBreaker mBudget policy describeFault mayRepeat act =
         Nothing -> left CircuitBreakerErrorUnderlying <$> loggedAct retryStatus
         Just breaker -> guardCircuitBreaker breaker classify (loggedAct retryStatus)
       retryable :: Either e a -> Bool
-      retryable res = saysFaulty (classify res) && mayRepeat res
+      retryable res =
+        saysFaulty (classify res) && case mayRepeat res of
+          RepeatSafetySafe -> True
+          RepeatSafetyUnsafe -> False
       again :: Either (CircuitBreakerError e) a -> Bool
       again = \case
         Left CircuitBreakerErrorOpen -> False

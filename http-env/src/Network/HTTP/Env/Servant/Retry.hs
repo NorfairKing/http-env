@@ -12,9 +12,8 @@ module Network.HTTP.Env.Servant.Retry
     runClientMWithRetries',
     shouldRetryClientError,
     describeClientFault,
-    clientErrorMethod,
-    clientMayRepeat,
-    clientErrorNeverSent,
+    clientRepeatSafety,
+    clientErrorRepeatSafety,
     scrubClientError,
     renderClientErrorForLogging,
   )
@@ -32,13 +31,12 @@ import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TE
-import Network.HTTP.Client (HttpException (..), method)
+import Network.HTTP.Client (HttpException (..))
 import Network.HTTP.Env.CircuitBreaker
 import Network.HTTP.Env.CircuitBreaker.Retry (retryingWithCircuitBreaker)
 import Network.HTTP.Env.FailureBudget (FailureBudgetEnv)
 import Network.HTTP.Env.HttpClient.Retry
 import Network.HTTP.Env.LogPolicy (LogPolicy, loggedResponseBodyBytes, scrubHeadersForLogging, scrubHttpException, scrubQueryForLogging, withheldResponseBody)
-import Network.HTTP.Types (Method)
 import Network.HTTP.Types.Header (Header)
 import qualified Servant.Client as Oneshot
 import qualified Servant.Client.Core as Core
@@ -58,7 +56,7 @@ runStreamingClientMWithRetries logPolicy mBreaker mBudget errorLogLevel = runCli
 runClientMWithRetries' :: (MonadIO m, MonadLogger m) => LogPolicy -> Maybe CircuitBreakerEnv -> Maybe FailureBudgetEnv -> (Oneshot.ClientError -> LogLevel) -> (cm a -> env -> IO (Either Oneshot.ClientError a)) -> RetryPolicyM m -> Repeatable -> cm a -> env -> m (Either (CircuitBreakerError Oneshot.ClientError) a)
 runClientMWithRetries' logPolicy mBreaker mBudget errorLogLevel runner policy repeatable func clientEnv = do
   result <-
-    retryingWithCircuitBreaker mBreaker mBudget policy (describeClientFault logPolicy) (clientMayRepeat repeatable) $ \rs -> do
+    retryingWithCircuitBreaker mBreaker mBudget policy (describeClientFault logPolicy) (clientRepeatSafety repeatable) $ \rs -> do
       let num = succ $ rsIterNumber rs
       when (num > 1) $ logDebug $ Text.pack $ unwords ["Attempt", show @Int num]
       -- The runner can throw a connection failure rather than return one,
@@ -135,34 +133,27 @@ describeClientFault logPolicy = \case
   Right _ -> Nothing
 
 -- | Whether a call may be sent again after this result.
--- A method the error does not say is taken as not idempotent.
-clientMayRepeat :: Repeatable -> Either Oneshot.ClientError a -> Bool
-clientMayRepeat repeatable res = case repeatable of
-  RepeatableAlways -> True
+clientRepeatSafety :: Repeatable -> Either Oneshot.ClientError a -> RepeatSafety
+clientRepeatSafety repeatable res = case repeatable of
+  RepeatableAlways -> RepeatSafetySafe
   RepeatableIfIdempotent -> case res of
-    Left err -> any isIdempotentMethod (clientErrorMethod err) || clientErrorNeverSent err
-    Right _ -> False
+    Left err -> clientErrorRepeatSafety err
+    Right _ -> RepeatSafetyUnsafe
 
--- | A connection that never opened, so the request never left.
-clientErrorNeverSent :: Oneshot.ClientError -> Bool
-clientErrorNeverSent = \case
-  Oneshot.ConnectionError e -> any requestNeverSent (fromException e)
-  Oneshot.FailureResponse _ _ -> False
-  Oneshot.DecodeFailure _ _ -> False
-  Oneshot.UnsupportedContentType _ _ -> False
-  Oneshot.InvalidContentTypeHeader _ -> False
-
--- | The method of the request that failed, when the error says.
-clientErrorMethod :: Oneshot.ClientError -> Maybe Method
-clientErrorMethod = \case
-  Oneshot.FailureResponse request _ -> Just (Core.requestMethod request)
+-- | 'httpRepeatSafety' of the request behind an error.
+-- A request the error does not carry is taken as unsafe to send again.
+clientErrorRepeatSafety :: Oneshot.ClientError -> RepeatSafety
+clientErrorRepeatSafety = \case
+  Oneshot.FailureResponse request _ ->
+    requestRepeatSafety (Core.requestMethod request) (toList (Core.requestHeaders request))
   Oneshot.ConnectionError e -> case fromException e of
-    Just (HttpExceptionRequest request _) -> Just (method request)
-    Just (InvalidUrlException _ _) -> Nothing
-    Nothing -> Nothing
-  Oneshot.DecodeFailure _ _ -> Nothing
-  Oneshot.UnsupportedContentType _ _ -> Nothing
-  Oneshot.InvalidContentTypeHeader _ -> Nothing
+    Just exception@(HttpExceptionRequest request _) ->
+      httpRepeatSafety RepeatableIfIdempotent request (Left exception :: Either HttpException ())
+    Just (InvalidUrlException _ _) -> RepeatSafetyUnsafe
+    Nothing -> RepeatSafetyUnsafe
+  Oneshot.DecodeFailure _ _ -> RepeatSafetyUnsafe
+  Oneshot.UnsupportedContentType _ _ -> RepeatSafetyUnsafe
+  Oneshot.InvalidContentTypeHeader _ -> RepeatSafetyUnsafe
 
 -- | A connection failure or a 5xx.
 shouldRetryClientError :: Oneshot.ClientError -> Bool

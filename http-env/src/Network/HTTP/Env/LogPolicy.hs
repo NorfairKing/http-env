@@ -10,6 +10,7 @@ module Network.HTTP.Env.LogPolicy
     defaultHeadersToRedact,
     defaultHeadersToLog,
     quotaHeaders,
+    hIdempotencyKey,
     defaultParamsToRedact,
     defaultParamsToLog,
     HeaderLogPolicy (..),
@@ -184,6 +185,12 @@ defaultParamsToLog =
       "iss"
     ]
 
+-- | The header that asks a server to answer a resend as it answered the first.
+-- Every policy logs it, because whether a call may be sent again is read from
+-- a scrubbed failure.
+hIdempotencyKey :: HeaderName
+hIdempotencyKey = "Idempotency-Key"
+
 -- | What to do with one header before it reaches a log sink.
 data HeaderLogPolicy
   = HeaderLogPolicyLogValue
@@ -197,6 +204,7 @@ headerLogPolicy policy name
   | name `Set.member` logPolicyHeadersToRedact policy = HeaderLogPolicyRedactValue
   | name `Set.member` logPolicyHeadersToLog policy = HeaderLogPolicyLogValue
   | name `Set.member` quotaHeaders = HeaderLogPolicyLogValue
+  | name == hIdempotencyKey = HeaderLogPolicyLogValue
   | otherwise = HeaderLogPolicyDrop
 
 -- | Apply 'headerLogPolicy' to a whole header list.

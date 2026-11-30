@@ -10,7 +10,8 @@
 * `Network.HTTP.Env.Servant`: the same layers for servant-client, with
   `callClient` and `callStreamingClient`.
 * Retries with a capped full-jitter backoff, sent again only for an idempotent
-  method or a request that never left, unless a call says it may be repeated.
+  method, an `Idempotency-Key` header or a request that never left, unless a
+  call says it may be repeated.
 * A circuit breaker that opens after consecutive failed requests, and a
   failure budget that reports a dependency as unwell without stopping any
   request.

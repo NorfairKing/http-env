@@ -66,8 +66,8 @@ servantClientEnv (HttpEnv manager policy breaker budget limiter logPolicy rateLi
     }
 
 -- | Run a one-shot servant request through the env's layers.
--- A request whose method is not idempotent is sent again only if it never
--- left.
+-- A request is sent again only if its method is idempotent, it carries an
+-- idempotency key, or it never left.
 callClient ::
   (MonadIO m, MonadLogger m) =>
   ClientEnv ->
