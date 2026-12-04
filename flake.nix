@@ -2,7 +2,8 @@
   description = "http-env";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    nixpkgs-26_05.url = "github:NixOS/nixpkgs/nixos-26.05";
     pre-commit-hooks.url = "github:cachix/pre-commit-hooks.nix";
     weeder-nix.url = "github:NorfairKing/weeder-nix";
     weeder-nix.flake = false;
@@ -29,6 +30,7 @@
   outputs =
     { self
     , nixpkgs
+    , nixpkgs-26_05
     , pre-commit-hooks
     , weeder-nix
     , validity
@@ -44,7 +46,7 @@
     }:
     let
       system = "x86_64-linux";
-      pkgs = import nixpkgs {
+      pkgsFor = nixpkgs: import nixpkgs {
         inherit system;
         overlays = [
           self.overlays.default
@@ -59,6 +61,7 @@
           (import (hopinion + "/nix/overlay.nix"))
         ];
       };
+      pkgs = pkgsFor nixpkgs;
       # Only .nix files, and never the cabal2nix-generated ones, which the nix
       # linters have no say over.
       nixSources = pkgs.lib.cleanSourceWith {
@@ -88,6 +91,7 @@
         };
       };
       checks.${system} = {
+        nixpkgs-26_05 = (pkgsFor nixpkgs-26_05).haskellPackages.http-env-gen;
         library = self.packages.${system}.default;
         tests = pkgs.haskellPackages.http-env-gen;
         shell = self.devShells.${system}.default;
